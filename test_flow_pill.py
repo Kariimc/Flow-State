@@ -175,6 +175,51 @@ class PillArtTests(unittest.TestCase):
                         checked += 1
                 self.assertGreater(checked, 100)
 
+    def test_no_style_leaves_a_blunt_end_against_the_rounded_cap(self):
+        """The trace has to settle into the cap. Anything still at full size
+        where the paper has run out reads as a square end stuck on the edge."""
+        panel, _ = flow_pill.pill_layout(125, 18)
+        for cls in flow_pill.STYLES:
+            if cls.key == "pulse":
+                continue                      # centred; never reaches the cap
+            with self.subTest(style=cls.key):
+                canvas = FakeCanvas()
+                style = cls(canvas, panel, 6)
+                style.apply(levels(panel), [i * 1.7 for i in range(6)])
+                for item in style.items + style.accents:
+                    pairs = canvas.items[item]["coords"]
+                    xs, ys = pairs[0::2], pairs[1::2]
+                    for x, y in zip(xs, ys):
+                        if x >= panel.x1 - 0.5:
+                            self.assertLessEqual(
+                                abs(y - panel.mid), 1.0,
+                                "%s still has height at the cap" % cls.key)
+
+    def test_the_octave_curves_carry_no_endpoint_markers(self):
+        """They were plotted squares back when the trace stopped mid-panel.
+        Against the rounded end they read as the trace being cut off."""
+        panel, _ = flow_pill.pill_layout(125, 18)
+        canvas = FakeCanvas()
+        style = flow_pill.OctaveCurves(canvas, panel, 6)
+        self.assertEqual(style.accents, [])
+        kinds = {canvas.items[i]["kind"] for i in style.items}
+        self.assertEqual(kinds, {"line"})
+
+    def test_nothing_is_drawn_left_of_the_f_badge(self):
+        for width, height in ((125, 18), (190, 26), (320, 40)):
+            with self.subTest(size=(width, height)):
+                panel, badge = flow_pill.pill_layout(width, height)
+                self.assertGreaterEqual(panel.x0, badge[0] + badge[2])
+                for cls in flow_pill.STYLES:
+                    canvas = FakeCanvas()
+                    style = cls(canvas, panel, 6)
+                    style.apply(levels(panel), [0.0] * 6)
+                    for item in style.items + style.accents:
+                        xs = canvas.items[item]["coords"][0::2]
+                        self.assertGreaterEqual(
+                            min(xs), badge[0] + badge[2] - 0.5,
+                            "%s draws over the badge" % cls.key)
+
     def test_the_trace_closes_before_the_paper_runs_out(self):
         panel, _ = flow_pill.pill_layout(125, 18)
         self.assertEqual(panel.reach(panel.x0), 1.0)

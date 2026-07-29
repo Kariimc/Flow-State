@@ -344,23 +344,27 @@ class OctaveCurves(WaveStyle):
     def build(self):
         p = self.panel
         self.xs = self.samples()
+        # Each octave leaves the panel at its own point, so the bundle thins
+        # out into the cap instead of six curves piling onto one blunt end.
+        # There are no endpoint markers: when the trace ran out mid-panel a
+        # plotted square read as a measurement, but against the rounded end it
+        # reads as the trace being cut off.
+        span = (p.y1 - p.y0) * 0.55
+        self.stops = [p.x1 - span * i / max(1, self.bands - 1)
+                      for i in range(self.bands)]
         flat = []
         for x in self.xs:
             flat += [x, p.mid]
         self.curves = [None] * self.bands
-        self.tips = [None] * self.bands
+        self.tips = []
         for i in reversed(range(self.bands)):   # low octaves drawn on top
             self.curves[i] = self.canvas.create_line(
                 *flat, fill=OCTAVE_COLORS[i % len(OCTAVE_COLORS)],
                 width=self.WIDTHS[i % len(self.WIDTHS)], smooth=True,
-            )
-            tx = self.xs[-1]
-            self.tips[i] = self.canvas.create_rectangle(
-                tx - 1, p.mid - 1, tx + 2, p.mid + 2,
-                fill=OCTAVE_COLORS[i % len(OCTAVE_COLORS)], outline="",
+                capstyle="round",
             )
         self.items = list(self.curves)
-        self.accents = list(self.tips)
+        self.accents = []
 
     def apply(self, amps, phases):
         p, c = self.panel, self.canvas
@@ -368,14 +372,15 @@ class OctaveCurves(WaveStyle):
         for i in range(self.bands):
             a = amps[i]
             k = 2 * math.pi * self.CYCLES[i % len(self.CYCLES)] / max(1, count)
-            ph = phases[i]
+            ph, stop = phases[i], self.stops[i]
             coords = []
             for n, x in enumerate(self.xs):
-                coords.append(x)
-                coords.append(p.mid + a * math.sin(k * n + ph) * p.reach(x))
+                # past this octave's stop the points collapse onto it, which
+                # ends the stroke there without changing the point count
+                xx = x if x <= stop else stop
+                coords.append(xx)
+                coords.append(p.mid + a * math.sin(k * n + ph) * p.reach(xx))
             c.coords(self.curves[i], *coords)
-            ty, tx = coords[-1], self.xs[-1]
-            c.coords(self.tips[i], tx - 1, ty - 1.5, tx + 2, ty + 1.5)
 
 
 class Bars(WaveStyle):
@@ -419,7 +424,6 @@ class Bars(WaveStyle):
             shimmer = 0.12 * math.sin(phases[n % self.bands] + n * 0.6)
             x = p.x0 + n * self.step
             half = max(0.6, level * (1.0 + shimmer)) * p.reach(x + self.bar_w)
-            half = max(0.4, half)
             c.coords(item, x, p.mid - half, x + self.bar_w, p.mid + half)
 
 
@@ -438,7 +442,7 @@ class Trace(WaveStyle):
         for x in self.xs:
             flat += [x, p.mid]
         self.items.append(self.canvas.create_line(
-            *flat, fill=self.ink, width=1.6, smooth=True))
+            *flat, fill=self.ink, width=1.6, smooth=True, capstyle="round"))
 
     def apply(self, amps, phases):
         p, c = self.panel, self.canvas
@@ -512,7 +516,7 @@ class Dots(WaveStyle):
         for n, x in enumerate(self.xs):
             env = abs(self.wave(amps, phases, n, self.CYCLES, count, x)) * 0.42
             env = max(0.5 * p.reach(x), env)
-            r = 0.9 + 0.7 * min(1.0, env / p.amp)
+            r = (0.9 + 0.7 * min(1.0, env / p.amp)) * max(0.0, p.reach(x))
             c.coords(self.items[n], x - r, p.mid - env - r,
                      x + r, p.mid - env + r)
             c.coords(self.accents[n], x - r, p.mid + env - r,

@@ -12,7 +12,7 @@ approval. The floating pill is now the shipped brand art rebuilt at bar size
 instead of a drawn stand-in, six waveform styles ship behind a new Appearance
 setting, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
-`waveform.png`. 148 tests pass, including 23 native Tk Hub tests and 19 new
+`waveform.png`. 151 tests pass, including 23 native Tk Hub tests and 22 new
 `test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
 Verified on Linux under Xvfb by photographing the real `Overlay` and the
 real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
@@ -234,6 +234,12 @@ as `WAVE_STYLE`. All six read the same six octave bands (80 Hz–5 kHz,
 | `dots` | Plotted point pairs mirrored about the centre |
 | `pulse` | One breathing capsule, no travelling motion at all |
 
+Each octave leaves the panel at its own point, so the bundle thins into the
+cap instead of six curves piling onto one blunt end, and there are no endpoint
+markers: when the trace ran out mid-panel a plotted square read as a
+measurement, but against the rounded end it read as the trace being cut off.
+Bars and dots taper away with `reach()` for the same reason.
+
 Each style creates its canvas items once in `build()` and only moves
 coordinates in `apply()` — rebuilding items every frame is what made an earlier
 version choppy. ~33 fps via `after(30, ...)`. Styles that draw in a single
@@ -373,7 +379,7 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 148 tests.
+  `test_flow_pill.py` — 151 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.

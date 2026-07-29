@@ -8,7 +8,7 @@ Windows PC. The private repository is `github.com/Kariimc/Flow-State`.
 The reliability bundle and waveform text fix are on `main`. The app is split
 across `flow.py` (runtime), `flow_features.py` (durable data and text features),
 `flow_pill.py` (pill art and waveform styles), and `flow_hub.py` (Hub UI). The
-verified suite contains 148 tests, including 23 native Tk page/button tests. `PROGRESS.md` is the live source of truth for the
+verified suite contains 151 tests, including 23 native Tk page/button tests. `PROGRESS.md` is the live source of truth for the
 exact commit, measurements, and current next action.
 
 ## Set Up Another Windows PC
