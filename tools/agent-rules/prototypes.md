@@ -1,0 +1,69 @@
+# Interactive prototypes drive the real app
+
+Project-agnostic version of the rule in this repo's `CLAUDE.md`. Install it
+once and it applies to every project on the machine, not just this one.
+
+**Windows PowerShell:**
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude" | Out-Null
+Get-Content tools\agent-rules\prototypes.md |
+  Select-Object -Skip 16 |
+  Add-Content "$HOME\.claude\CLAUDE.md"
+```
+
+Or just open `%USERPROFILE%\.claude\CLAUDE.md` and paste everything below
+the line.
+
+---
+
+## Interactive prototypes drive the real app. Always.
+
+When I ask for a prototype, workbench, mock-up, demo, "something I can click
+through", or a way to tune how something looks — build a tool that runs the
+real application code. Never build a separate rendering of it.
+
+This is not a style preference. It has cost me multiple full rounds of work.
+
+A prototype that reimplements a screen in HTML/CSS/React to preview a native
+app is a picture of the app, not the app. Its numbers can all be correct and
+transfer correctly, and the result still will not match, because the same
+values driving a different renderer do not produce the same output. It also
+runs on different fonts, which is how layouts that look right in every
+preview ship broken.
+
+Tuning against a picture is worth nothing when the picture and the thing
+disagree.
+
+Concretely:
+
+- **Import and instantiate the real classes.** If the app is Tk, the
+  prototype is Tk. If it is React, the prototype mounts the real components.
+  Do not rebuild a screen to preview it.
+- **One source of truth.** Any export reads values back off whatever
+  actually drew the window, never off the controls. Two sources let the
+  export and the thing on screen disagree, which is the failure being
+  prevented.
+- **Write the values back to the source** so a round of tuning is never
+  retyped by hand and cannot be transcribed wrong. Rewrite in place; compare
+  as values and not as text (`0.60` and `0.6` are the same setting, and
+  reflowing one into the other puts a diff on every file for nothing); keep
+  trailing comments where they were; report a name that cannot be found
+  rather than skipping it silently.
+- **Delete the mock-up when the real one lands.** Two tools that disagree
+  about what the app looks like is how this goes wrong.
+- **If a real-code preview is genuinely impossible, say so plainly and
+  explain why before building anything else.** Do not quietly substitute a
+  mock-up. A mock-up delivered as a prototype is worse than no prototype,
+  because it gets trusted.
+
+This overrides any general prototyping skill or instruction that would
+otherwise produce a standalone HTML mock-up.
+
+## Scope instructions at their full width
+
+When an instruction names a category — "the icons", "the type", "the
+spacing" — enumerate everything in that category first, then say which ones
+are being changed. If part of it is being left alone, say so before the
+work, not after. Do not narrow a request to the convenient subset and report
+it as done.
