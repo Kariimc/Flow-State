@@ -36,6 +36,12 @@ import os
 PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
 BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
 BADGE_CROP = 1.06          # crop past the badge's rim so it keeps its edge
+# The badge lands at ~34px from a 271px crop. An 8:1 downscale is correct and
+# soft - the F's serifs and the crystal's facets are two or three pixels wide
+# by the end of it - so the edges are put back afterwards. 120%: enough to
+# read as cut rather than printed, under the ~170% where the light art starts
+# ringing a white halo around the mark.
+BADGE_SHARPEN = (1.2, 120, 2)      # unsharp radius, percent, threshold
 SPLIT_LEFT = 0.313                         # left slice ends here (past the badge)
 SPLIT_RIGHT = 0.802                        # right slice starts here
 CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
@@ -368,7 +374,7 @@ def build_badge_image(size, theme, assets_dir, bg):
     if cache_key in _IMAGE_CACHE:
         return _IMAGE_CACHE[cache_key]
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFilter
     except ImportError:
         return None
     try:
@@ -381,6 +387,10 @@ def build_badge_image(size, theme, assets_dir, bg):
         crop = flat.crop((round(bx - reach), round(by - reach),
                           round(bx + reach), round(by + reach)))
         crop = crop.resize((size, size), Image.LANCZOS)
+        radius, percent, threshold = BADGE_SHARPEN
+        if percent:
+            crop = crop.filter(ImageFilter.UnsharpMask(
+                radius=radius, percent=percent, threshold=threshold))
         # The badge is round and the crop is square, so its corners carry the
         # pill's paper. On the pill that paper is the background; here it is a
         # visible tile behind the disc, so cut it away.

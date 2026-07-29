@@ -501,15 +501,31 @@ class Hub:
             fg=c["muted"], bg=c["paper2"],
         ).pack(anchor="w", fill="x")
 
+    def _pixel_scale(self):
+        """Device pixels per logical pixel: 1.0 at 96 DPI, 1.5 at 144."""
+        try:
+            points = float(self.top.tk.call("tk", "scaling"))
+        except (tk.TclError, ValueError):
+            return 1.0
+        return min(4.0, max(1.0, points / (96.0 / 72.0)))
+
     def _badge_photo(self, size):
         """The pill's badge as a Tk image, flattened onto the sidebar's paper.
 
         Flattened rather than kept transparent because a Tk label cannot show
         what sits behind a partly transparent pixel, and the badge's rim is
         soft. Returns None without Pillow or without the art, which leaves the
-        wordmark to stand on its own."""
+        wordmark to stand on its own.
+
+        Asked for in device pixels, not logical ones. Tk scales type by the
+        display's DPI and never scales a PhotoImage, so on a 150% display a
+        34px badge is drawn 34 physical pixels wide next to type that grew by
+        half - smaller than intended, and carrying a third less detail than
+        the screen could show. Rendering it at the real density fixes both,
+        and costs nothing at 100% where the factor is 1."""
         image = flow_pill.build_badge_image(
-            size, self.app.THEME, self.app.ASSETS_DIR, self.colors["paper2"])
+            round(size * self._pixel_scale()), self.app.THEME,
+            self.app.ASSETS_DIR, self.colors["paper2"])
         if image is None:
             return None
         try:

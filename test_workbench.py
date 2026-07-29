@@ -219,6 +219,34 @@ class EmbeddedPillTests(unittest.TestCase):
         self.root.update_idletasks()
         self.assertEqual(panel.overlay.state, "idle")
 
+    def test_a_preview_pill_never_writes_the_apps_saved_position(self):
+        """The workbench's pill is dragged around constantly while tuning,
+        and every drop was writing `overlay_pos.txt`. The next real launch
+        then put the app's pill wherever the workbench had last left it -
+        beside a Hub that was no longer there. A preview may move; it does
+        not get to decide where the app's pill lives."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        pos_file = os.path.join(temp.name, "overlay_pos.txt")
+        with open(pos_file, "w") as handle:
+            handle.write("anchor=bottom-center")
+
+        with mock.patch.object(workbench.flow.Overlay, "POS_FILE", pos_file):
+            preview = self.pill()
+            self.assertTrue(preview.preview)
+            preview.pos = (11, 22)
+            preview._save_pos()
+            self.assertEqual(open(pos_file).read(), "anchor=bottom-center",
+                             "the preview overwrote the app's position")
+
+            # and the app's own pill, which owns the file, still writes it
+            owner = workbench.flow.Overlay.__new__(workbench.flow.Overlay)
+            owner.preview = False
+            owner.pos = (11, 22)
+            owner.POS_FILE = pos_file
+            owner._save_pos()
+            self.assertEqual(open(pos_file).read(), "xy=11,22")
+
     def test_the_panel_offers_every_state_the_pill_can_be_in(self):
         """A state missing from the list is a state that cannot be tuned."""
         self.assertEqual(set(workbench.STATES),

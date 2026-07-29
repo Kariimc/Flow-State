@@ -304,7 +304,8 @@ class HubControlTests(unittest.TestCase):
                 return measured
 
         wide, mark, type_at = build(flow_hub.SIDEBAR_W)
-        self.assertEqual(mark, flow_hub.BRAND_MARK)
+        # device pixels, not logical: see Hub._pixel_scale
+        self.assertGreaterEqual(mark, flow_hub.BRAND_MARK)
 
         narrow_w, narrow_mark, narrow_type = build(1)
         self.assertEqual(narrow_w, wide, "the measured width moved with the floor")
@@ -332,6 +333,10 @@ class HubControlTests(unittest.TestCase):
             self.hub.colors["paper2"])
         self.assertIsNotNone(badge, "the badge does not render from the art")
         self.assertEqual(badge.size, (flow_hub.BRAND_MARK, flow_hub.BRAND_MARK))
+        self.assertEqual(
+            self.hub._brand_mark.width(),
+            round(flow_hub.BRAND_MARK * self.hub._pixel_scale()),
+            "the badge was not rendered at the display's real density")
 
     def test_the_badge_renders_in_both_themes(self):
         """The mark is cut from theme-specific art, so "it works" has to mean
@@ -344,8 +349,9 @@ class HubControlTests(unittest.TestCase):
                     self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
                     self.root.update_idletasks()
                     self.assertIsNotNone(hub._brand_mark)
-                    self.assertEqual(hub._brand_mark.width(),
-                                     flow_hub.BRAND_MARK)
+                    self.assertEqual(
+                        hub._brand_mark.width(),
+                        round(flow_hub.BRAND_MARK * hub._pixel_scale()))
                     badge = flow_pill.build_badge_image(
                         flow_hub.BRAND_MARK, theme, flow.ASSETS_DIR,
                         hub.colors["paper2"])
