@@ -48,6 +48,18 @@ mkdir -p ~/.claude && cp tools/agent-rules/global/{CLAUDE.md,verify.py,settings.
 
 Re-run after pulling changes to these files.
 
+### Without a clone
+
+The raw URLs, pinned to `main` rather than to a branch — a branch ref stops
+resolving the moment the branch is deleted, which would silently break the
+install for anyone who saved the command:
+
+```
+https://raw.githubusercontent.com/Kariimc/Flow-State/main/tools/agent-rules/global/CLAUDE.md
+https://raw.githubusercontent.com/Kariimc/Flow-State/main/tools/agent-rules/global/verify.py
+https://raw.githubusercontent.com/Kariimc/Flow-State/main/tools/agent-rules/global/settings.json
+```
+
 ## Per-project override
 
 Drop `.claude/verify.json` in any repo that needs something else:
