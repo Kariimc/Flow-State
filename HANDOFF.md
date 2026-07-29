@@ -7,18 +7,21 @@ window. No audio leaves the machine. The app uses four production modules:
 features, `flow_pill.py` for the floating pill's art and waveform styles, and
 `flow_hub.py` for the standard-library Tk UI.
 
-Status: candidate branch `claude/pill-waveform-styles-fjqotu` is ready for merge
-approval. The floating pill is now the shipped brand art rebuilt at bar size
-instead of a drawn stand-in, six waveform styles ship behind a new Appearance
-setting, and `assets/build_assets.py` no longer leaves export checkerboard in
-`pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
+Status: shipped on `main`. The floating pill is the shipped brand art rebuilt
+at bar size instead of a drawn stand-in, six waveform styles ship behind a new
+Appearance setting, the badge carries a holofoil F and an obsidian crystal with
+a red ring while the microphone is open, the Hub is retuned with a redrawn icon
+family, and `assets/build_assets.py` no longer leaves export checkerboard in
+`pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
 `waveform.png`. 155 tests pass, including 23 native Tk Hub tests and 24 new
 `test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
-Verified on Linux under Xvfb by photographing the real `Overlay` and the
-real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
+
+Verified off Windows under Xvfb by photographing the real `Overlay` and the
+real Hub in both themes across all six styles, plus the resting pill and the
+rounded cards. **The first Windows launch is still owed**: layered-window
 transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
-off Windows, and one Hub test fails there for an environment reason only (the
-Win32 edit-control snapshot).
+elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
+there. Merged on Kariim's explicit approval ahead of that run.
 
 Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.png`,
 `flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added

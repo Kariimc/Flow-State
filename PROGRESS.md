@@ -1,7 +1,7 @@
 # Flow State - Progress
 
 **Updated:** 2026-07-29
-**Last verified:** Candidate branch `claude/pill-waveform-styles-fjqotu` replaces the drawn floating pill with the shipped brand art and adds six selectable waveform styles. 155 tests pass, including 23 native Tk Hub tests and 19 new `test_flow_pill.py` tests, and all nine Python/test/benchmark files compile. Verified off-Windows under Xvfb by photographing the real `Overlay` and the real Hub Appearance page in both themes across all six styles: the rebuilt pill keeps circular caps and an even bezel at bar size, the art's painted waveform is gone from the panel, and the live waveform draws on the artwork's own paper. Two Hub tests fail off-Windows for environment reasons only (Linux font metrics in the history-width check, and the Win32 edit-control snapshot); both pass the same way on the base commit. **This branch has not run on Windows yet** - layered-window transparency and `WS_EX_NOACTIVATE` cannot be exercised elsewhere, so the merged build still needs a real launch plus a controlled IPC restart.
+**Last verified:** Shipped on `main`. The floating pill is the brand art rebuilt at bar size with six selectable waveform styles, a holofoil F, an obsidian crystal, a red ring while the microphone is open, and a resting state that shrinks to the F; the Hub is retuned with a redrawn icon family and rounded section cards. 155 tests pass, including 23 native Tk Hub tests and 24 `test_flow_pill.py` tests, and all nine Python/test/benchmark files compile. Verified off Windows under Xvfb by photographing the real `Overlay` and the real Hub in both themes across all six styles. One Hub test (the Win32 edit-control snapshot) fails off Windows for an environment reason only. **The first Windows launch is still owed** - layered-window transparency and `WS_EX_NOACTIVATE` cannot be exercised elsewhere. Kariim approved the merge ahead of that run.
 **Documentation audit:** README, HANDOFF, and CONTINUE describe the four production modules, the 155-test suite, the six waveform styles, and the three asset-keying routes in `assets/build_assets.py`.
 
 ## Where We Are
@@ -134,14 +134,20 @@ learned corrections independently of History.
 
 ## Do Next
 
-Run `claude/pill-waveform-styles-fjqotu` on Windows before merging: launch it,
-confirm the pill's transparency key really cuts out (the rebuilt art is
-composited onto `#ff00ff` with a hard 1-bit cut, which only Windows layered
-windows honour), step through all six waveform styles in Appearance, and check
-that saving restyles the live pill without a restart. Then get merge approval,
-push the merge, close only the running PID through Flow State IPC, and start the
-merged build. After that, collect corrected labels for 12 History entries that
-have saved audio before downloading or ranking any candidate engine.
+Launch the merged build on Windows. That run is the outstanding verification,
+not a formality: it is the only place the pill's transparency key is honoured
+(the rebuilt art is composited onto `#ff00ff` with a hard 1-bit cut, which only
+Windows layered windows cut out) and the only place `WS_EX_NOACTIVATE` can be
+shown not to steal focus. While it is up, step through all six waveform styles
+in Appearance, confirm saving restyles the live pill without a restart, and
+leave it idle past `IDLE_FADE` to watch it shrink to the F and wake again.
+
+Note that `IDLE_FADE` and `THEME` are in `TWEAKABLE`, so an existing
+`settings.json` overrides the new defaults; set them from the Hub rather than
+expecting the shipped values.
+
+After that, collect corrected labels for 12 History entries that have saved
+audio before downloading or ranking any candidate engine.
 
 ## Don't Forget
 
@@ -245,4 +251,5 @@ have saved audio before downloading or ranking any candidate engine.
 - 2026-07-29 - Redrew the Hub's twelve sidebar icons as one family: a single stroke weight, a common optical box, round caps and joins, and nothing touching the canvas edge. They had been twelve one-off sketches at different weights, several of which (the crosshair on Accuracy, the plus on General) ran off the 18px canvas.
 - 2026-07-29 - Moved the layout workbench into `tools/workbench/` and gave its baseline a stamp. It had lived only in the session scratchpad, which the container reclaims, and three exports in a row arrived reporting values that were already applied because the open page predated the last baseline sync with no way to tell. The stamp is a digest of the baseline, shown in the header and repeated at the top of every export, and `sync_baseline.py --stamp` prints what the source is now - so a stale export identifies itself.
 - 2026-07-29 - Recut the crystal on the F's shoulder in obsidian (`_obsidian`). Masked by shape rather than colour, because the crystal's pale facets and the badge's cream paper overlap in every channel and only the outline separates them; the polygon is drawn loose to contain the soft edge, and a warm/cool test keeps the badge's bevel out of it. The body is crushed to a hair above black with a cool cast and the facets are relit from the crystal's own highlights - volcanic glass is near-opaque, so a straight darkening would have left a silhouette instead of fracture. Excluded from the holofoil pass; foil and glass are different materials. Fully realised at art resolution, where the crystal is ~90px; at bar size it is three pixels of dark glint.
+- 2026-07-29 - Merged the pill/waveform/Hub branch to `main` on Kariim's explicit approval, ahead of the Windows launch rather than after it. The off-Windows verification is real but bounded: everything was photographed from the actual `Overlay` and `Hub` under Xvfb, and what cannot be shown there is exactly the layered-window transparency and focus behaviour that only Windows implements. That launch is now the first item in Do Next.
 
