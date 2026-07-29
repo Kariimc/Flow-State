@@ -2081,13 +2081,21 @@ class Overlay:
         # everything magenta becomes see-through -> true rounded pill.
         # Windows only; elsewhere the key colour just shows as magenta, which
         # is what the workbench sees when it is run off Windows.
+        # If the key cannot be made transparent, it must not be the key: an
+        # #ff00ff square around the pill is worse than a square of desktop
+        # grey, and it is what shows up wherever this attribute is not
+        # honoured. So the fallback keys to a neutral instead of to magenta.
+        self.key = flow_pill.KEY_COLOR
         try:
             self.root.attributes("-transparentcolor", flow_pill.KEY_COLOR)
+            if self.root.attributes("-transparentcolor") not in (
+                    flow_pill.KEY_COLOR, flow_pill.KEY_COLOR.lower()):
+                raise tk.TclError("not honoured")
         except tk.TclError:
-            pass
-        self.root.configure(bg=flow_pill.KEY_COLOR)
+            self.key = flow_pill.FALLBACK_KEY
+        self.root.configure(bg=self.key)
         self.canvas = tk.Canvas(self.root, width=self.W, height=self.H + 3,
-                                bg=flow_pill.KEY_COLOR, highlightthickness=0)
+                                bg=self.key, highlightthickness=0)
         self.canvas.pack()
         self.canvas.bind("<ButtonPress-1>", self._drag_start)
         self.canvas.bind("<B1-Motion>", self._drag_move)
@@ -2154,10 +2162,12 @@ class Overlay:
         if self.resting:
             # the badge alone, no pill around it - see flow_pill.rest_size
             image = flow_pill.build_rest_image(
-                min(self.cur_w, self.cur_h), self.theme, ASSETS_DIR)
+                min(self.cur_w, self.cur_h), self.theme, ASSETS_DIR,
+                key=self.key)
         else:
             image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
-                                               self.theme, ASSETS_DIR)
+                                               self.theme, ASSETS_DIR,
+                                               key=self.key)
         if image is not None:
             try:
                 from PIL import ImageTk
