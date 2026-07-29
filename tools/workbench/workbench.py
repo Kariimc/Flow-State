@@ -110,6 +110,7 @@ class Workbench:
         self.vars = {}
         self.hub = None
         self.overlay = None
+        self._pill_at = (340, 560)
         self._pending = None
         self._build_panel()
         self.rebuild()
@@ -260,9 +261,9 @@ class Workbench:
 
         self.overlay = flow.Overlay(master=self.root)
         self.overlay.root.deiconify()
-        self.restyle_pill()
+        self.restyle_pill(place=self._pill_at)
 
-    def restyle_pill(self):
+    def restyle_pill(self, place=None):
         """Put the real pill into the state being tuned.
 
         Rest is the one that needed this: `REST_SCALE` and `rest_size()`
@@ -284,8 +285,20 @@ class Workbench:
             pill.resting = True
             pill._leave_rest()
         pill._draw_pill()
-        pill.root.geometry("+340+560")
+        if place is not None:
+            pill.root.geometry("+%d+%d" % place)
         pill.root.lift()
+        # remember where it ended up, so a rebuild does not yank a pill you
+        # have dragged somewhere useful back to its starting corner
+        self.root.after_idle(self._remember_pill)
+
+    def _remember_pill(self):
+        if self.overlay is not None:
+            try:
+                self._pill_at = (self.overlay.root.winfo_x(),
+                                 self.overlay.root.winfo_y())
+            except tk.TclError:
+                pass
 
     # --------------------------------------------------------------- export
     def values(self):
@@ -357,7 +370,8 @@ class Workbench:
                                      "has these values.", fg="#716e76")
             return
         self.note.configure(
-            text="Wrote %d value(s): %s. Run the tests, then commit."
+            text="Wrote %d value(s): %s.\nRestart Flow State to see them "
+                 "in the app, then run the tests and commit."
                  % (len(wrote), ", ".join(wrote)),
             fg="#287a53" if not missed else "#b72f28")
 

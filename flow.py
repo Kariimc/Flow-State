@@ -2057,7 +2057,15 @@ class Overlay:
         screen beside the real Hub. Without it this owns the process's root
         window, which is right for the app and impossible to embed - a second
         `tk.Tk()` is a second interpreter that cannot share images with the
-        first. The app passes nothing and is unchanged."""
+        first. The app passes nothing and is unchanged.
+
+        It also marks the pill as a preview, which means it does not own the
+        saved position. A preview is dragged around constantly while tuning,
+        and every drop was writing `overlay_pos.txt` - so the next real launch
+        put the pill wherever the workbench had last left it, next to a Hub
+        that was not there any more. A preview may move; it may not decide
+        where the app's pill lives."""
+        self.preview = master is not None
         self.state = None
         self.phase = 0.0
         self.idle_since = None
@@ -2295,6 +2303,8 @@ class Overlay:
         return "bottom-center"
 
     def _save_pos(self):
+        if self.preview:
+            return          # the workbench's pill does not own this file
         try:
             with open(self.POS_FILE, "w") as f:
                 if isinstance(self.pos, str):
