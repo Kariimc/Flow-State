@@ -149,22 +149,42 @@ class PillArtTests(unittest.TestCase):
         self.assertIsNone(
             flow_pill.build_pill_image(190, 26, "light", ASSETS + "-gone"))
 
-    def test_the_panel_behind_the_waveform_is_solid_and_unpainted(self):
-        """The art's own curves have to be gone: the live waveform draws on
-        this paper, and the key colour must not show through it."""
-        keyed = tuple(int(flow_pill.KEY_COLOR[i:i + 2], 16) for i in (1, 3, 5))
+    def test_the_paper_under_every_reachable_point_is_solid_and_unpainted(self):
+        """The panel now runs to the paper's rounded end, so its corners sit
+        outside the pill entirely. What must hold is that everywhere the
+        waveform can actually reach is opaque paper with the art's own curves
+        flattened away - which is the job `Panel.reach` does."""
+        keyed = np.array([int(flow_pill.KEY_COLOR[i:i + 2], 16)
+                          for i in (1, 3, 5)])
         for theme in ("light", "dark"):
             with self.subTest(theme=theme):
-                image = flow_pill.build_pill_image(190, 26, theme, ASSETS)
-                panel, _ = flow_pill.pill_layout(190, 26)
+                image = flow_pill.build_pill_image(125, 18, theme, ASSETS)
+                panel, _ = flow_pill.pill_layout(125, 18)
                 a = np.asarray(image).astype(np.int16)
-                inside = a[panel.y0:panel.y1, panel.x0:panel.x1]
-                self.assertFalse(
-                    np.any(np.all(inside == np.array(keyed), axis=2)),
-                    "the transparency key must not show inside the panel")
-                sat = inside.max(axis=2) - inside.min(axis=2)
-                self.assertLess(int(sat.max()), flow_pill.CURVE_SAT,
-                                "the art's painted waveform should be flattened")
+                checked = 0
+                for x in range(panel.x0, panel.x1 + 1):
+                    half = panel.amp * panel.reach(x)
+                    for y in (panel.mid - half, panel.mid + half):
+                        px = a[int(round(y)), x]
+                        self.assertFalse(
+                            np.all(px == keyed),
+                            "key colour reachable at x=%d" % x)
+                        self.assertLess(
+                            int(px.max() - px.min()), flow_pill.CURVE_SAT,
+                            "painted art reachable at x=%d" % x)
+                        checked += 1
+                self.assertGreater(checked, 100)
+
+    def test_the_trace_closes_before_the_paper_runs_out(self):
+        panel, _ = flow_pill.pill_layout(125, 18)
+        self.assertEqual(panel.reach(panel.x0), 1.0)
+        self.assertEqual(panel.reach(panel.x1), 0.0)
+        mid = (panel.x0 + panel.x1) // 2
+        self.assertEqual(panel.reach(mid), 1.0)
+        # monotonically closing, never negative
+        seq = [panel.reach(x) for x in range(panel.x0, panel.x1 + 1)]
+        self.assertTrue(all(b <= a for a, b in zip(seq, seq[1:])))
+        self.assertTrue(all(v >= 0 for v in seq))
 
     def test_the_caps_keep_their_shape_when_the_pill_is_stretched(self):
         """Only the middle is stretched, so a wider pill has to leave the

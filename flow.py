@@ -62,7 +62,7 @@ PRE_ROLL = 0.5          # seconds of audio kept from BEFORE you press the key
 HOLD_THRESHOLD = 0.5    # held longer than this = walkie-talkie mode
 AUTO_STOP = 1.5         # tap mode: seconds of silence that end the recording (0 = off)
 MAX_RECORD = 45         # hard cap in seconds for hold/tap mode (continuous has none)
-IDLE_FADE = 60          # pill fades away after this many idle seconds
+IDLE_FADE = 15          # seconds of idle before the pill rests
 HISTORY_FILE = "history.txt"        # every transcript is appended here ("" to disable)
 DICTIONARY_FILE = "dictionary.txt"  # your words & shortcuts, see the file itself
 TYPE_DELAY = 0.005      # only used when INJECTION = "type"
@@ -75,6 +75,8 @@ SAVE_AUDIO = True       # retain WAV audio beside searchable history
 HISTORY_DAYS = 30       # 0 = keep forever
 THEME = "light"         # light or dark Hub theme (also picks the pill art)
 WAVE_STYLE = "curves"   # pill waveform: see flow_pill.STYLE_KEYS
+IDLE_REST = "minimize"  # after IDLE_FADE: "minimize" to the F, or "fade" away
+REST_SCALE = 0.8        # resting pill height, as a fraction of the bar's
 OPEN_HUB = False        # show the Hub after startup
 CORRECTION_MODE = "always_review"  # always_review, after_2_matches, or manual_only
 # ----------------------------------------------------------
@@ -87,7 +89,7 @@ TWEAKABLE = [
     "REDO_HOTKEY", "ENGINE", "INJECTION",
     "VERBATIM", "AUTO_STOP", "MAX_RECORD", "IDLE_FADE", "POLISH", "PROFILE",
     "APP_PROFILES", "MICROPHONE", "SOUND_CUES", "SAVE_AUDIO", "HISTORY_DAYS",
-    "THEME", "OPEN_HUB", "CORRECTION_MODE", "WAVE_STYLE",
+    "THEME", "OPEN_HUB", "CORRECTION_MODE", "WAVE_STYLE", "IDLE_REST",
 ]
 
 
@@ -2035,8 +2037,9 @@ class Overlay:
     selected. Stays visible after use and fades away after IDLE_FADE seconds.
     Drag to move; snaps to screen anchors; never steals keyboard focus."""
 
-    W, H = 190, 26
+    W, H = 125, 18
     POLL_MS = 20
+    REST_MS = 220           # one step of the shrink into, or out of, rest
     CURVE_SPEED = [0.10, -0.14, 0.17, -0.21, 0.26, -0.31]
     DOTS = {"recording": ACCENT, "continuous": ACCENT, "paused": AMBER,
             "transcribing": AMBER, "loading": ACCENT, "idle": "#b6afa2"}
@@ -2066,6 +2069,13 @@ class Overlay:
         self.canvas.bind("<B1-Motion>", self._drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._drag_end)
 
+        self.partial_font = tkfont.Font(
+            root=self.root, family="Segoe UI", size=8,
+        )
+        self.resting = False
+        self.cur_w, self.cur_h = self.W, self.H
+        self.rest_w, self.rest_h = flow_pill.rest_size(
+            self.H * REST_SCALE, self.theme, ASSETS_DIR)
         self.panel, self.badge = flow_pill.pill_layout(self.W, self.H)
         self.amps = [0.6] * SPEC_BANDS
         self.phases = [i * 1.7 for i in range(SPEC_BANDS)]
@@ -2073,25 +2083,14 @@ class Overlay:
         self.curves = []
         self.tips = []
         self._pill_photo = None
+        self._art_items = []
         # static art, drawn ONCE - animation only moves coordinates
         self._draw_shadow()
         self._draw_pill()
         self._build_wave()
 
-        self.partial_bg = self.canvas.create_rectangle(
-            self.panel.x0 - 2, self.panel.y0, self.panel.x1, self.panel.y1,
-            fill=flow_pill.PAPER[self.theme], outline="", state="hidden",
-        )
-        self.partial_font = tkfont.Font(
-            root=self.root, family="Segoe UI", size=8,
-        )
-        self.partial_max_width = self.panel.width - 6
         self.partial_generation = 0
-        self.partial_text = self.canvas.create_text(
-            self.panel.x0 + 2, self.panel.mid, text="", anchor="w",
-            fill=flow_pill.TEXT[self.theme],
-            font=self.partial_font, state="hidden",
-        )
+        self._build_partial_items()
         # never steal focus from the window being dictated into
         self.root.update_idletasks()
         try:
@@ -2122,12 +2121,14 @@ class Overlay:
     def _draw_shadow(self):
         """A hard capsule under the pill. The overlay is keyed on one colour,
         so a soft shadow has no alpha to fade into."""
-        self._capsule(0, 2.5, self.W, self.H + 2.5, "#0b0c0e")
+        self._shadow_items = self._capsule(
+            0, 2.5, self.cur_w, self.cur_h + 2.5, "#0b0c0e")
 
     def _draw_pill(self):
         """The brand art at bar size, or the drawn pill if it is unavailable."""
         self._art_items = []
-        image = flow_pill.build_pill_image(self.W, self.H, self.theme, ASSETS_DIR)
+        image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
+                                           self.theme, ASSETS_DIR)
         if image is not None:
             try:
                 from PIL import ImageTk
@@ -2139,10 +2140,11 @@ class Overlay:
                 image = None
         if image is None:
             self._draw_vector_pill()
-        grid = flow_pill.GRID[self.theme]
-        for gx in flow_pill.grid_lines(self.panel):
-            self._art_items.append(self.canvas.create_line(
-                gx, self.panel.y0 + 1, gx, self.panel.y1 - 1, fill=grid))
+        if not self.resting:
+            grid = flow_pill.GRID[self.theme]
+            for gx in flow_pill.grid_lines(self.panel):
+                self._art_items.append(self.canvas.create_line(
+                    gx, self.panel.y0 + 1, gx, self.panel.y1 - 1, fill=grid))
         # State lives on a ring around the F badge: the art owns the badge, so
         # recolouring a ring keeps the brand mark and still reads at a glance.
         bx, by, br = self.badge
@@ -2155,9 +2157,9 @@ class Overlay:
     def _draw_vector_pill(self):
         """Fallback pill, drawn rather than composited, for a machine whose
         brand art or Pillow install is missing."""
-        self._art_items += self._capsule(0, 0, self.W, self.H, RIM)
-        self._art_items += self._capsule(1.2, 1.2, self.W - 1.2, self.H - 1.2,
-                                         PAPER)
+        self._art_items += self._capsule(0, 0, self.cur_w, self.cur_h, RIM)
+        self._art_items += self._capsule(1.2, 1.2, self.cur_w - 1.2,
+                                         self.cur_h - 1.2, PAPER)
         self._art_items.append(self.canvas.create_line(
             self.panel.x0, self.panel.mid, self.panel.x1, self.panel.mid,
             fill=HAIRLINE))
@@ -2178,23 +2180,67 @@ class Overlay:
         self.tips = list(self.wave.accents)
         self._redraw_curves()
 
+    def _build_partial_items(self):
+        """The rendered-text phase. Rebuilt with the pill, because it is sized
+        to whatever panel the pill currently has."""
+        self.partial_bg = self.canvas.create_rectangle(
+            self.panel.x0 - 2, self.panel.y0, self.panel.x1, self.panel.y1,
+            fill=flow_pill.PAPER[self.theme], outline="", state="hidden",
+        )
+        self.partial_max_width = max(10, self.panel.width - 6)
+        self.partial_text = self.canvas.create_text(
+            self.panel.x0 + 2, self.panel.mid, text="", anchor="w",
+            fill=flow_pill.TEXT[self.theme],
+            font=self.partial_font, state="hidden",
+        )
+
+    def _set_size(self, width, height):
+        """Rebuild the whole pill at a new size.
+
+        Everything on the canvas is positioned from the panel, so a size
+        change is a full rebuild rather than a rescale - which is also how
+        the art gets re-sliced at the new proportions."""
+        self.cur_w, self.cur_h = int(width), int(height)
+        self.panel, self.badge = flow_pill.pill_layout(self.cur_w, self.cur_h)
+        self.canvas.delete("all")
+        self.curves, self.tips, self.wave = [], [], None
+        self.canvas.configure(width=self.cur_w, height=self.cur_h + 3)
+        self._draw_shadow()
+        self._draw_pill()
+        if not self.resting:
+            self._build_wave()
+        self._build_partial_items()
+        if self.state:
+            self.canvas.itemconfigure(self._ring, outline=self.DOTS[self.state])
+
+    def _enter_rest(self):
+        """Shrink to the F. The pill stays on screen and stays draggable;
+        it just stops taking up a bar's worth of desktop while nothing is
+        being dictated."""
+        if self.resting:
+            return
+        self.resting = True
+        self._set_size(self.rest_w, self.rest_h)
+        self._place()
+
+    def _leave_rest(self):
+        if not self.resting:
+            return
+        self.resting = False
+        self._set_size(self.W, self.H)
+        self._place()
+
     def _restyle(self, wave_style=None, theme=None):
         """Apply a Hub change without restarting the app."""
         theme = None if theme is None else flow_pill.theme_name(theme)
+        if wave_style is not None:
+            self.wave_style = wave_style
         if theme is not None and theme != self.theme:
             self.theme = theme
-            for item in self._art_items:
-                self.canvas.delete(item)
-            self._draw_pill()
-            self.canvas.itemconfigure(
-                self.partial_bg, fill=flow_pill.PAPER[self.theme])
-            self.canvas.itemconfigure(
-                self.partial_text, fill=flow_pill.TEXT[self.theme])
-        if wave_style is not None and wave_style != self.wave_style:
-            self.wave_style = wave_style
-        self._build_wave()
-        if self.state:
-            self.canvas.itemconfigure(self._ring, outline=self.DOTS[self.state])
+            self.rest_w, self.rest_h = flow_pill.rest_size(
+                self.H * REST_SCALE, self.theme, ASSETS_DIR)
+        self._set_size(*( (self.rest_w, self.rest_h) if self.resting
+                          else (self.W, self.H) ))
 
     # ---- position, drag & snap
 
@@ -2211,12 +2257,12 @@ class Overlay:
 
     def _anchors(self):
         l, t, r, b = self._work_area()
-        cx = l + (r - l - self.W) // 2
-        by = b - self.H - 8   # Wispr Flow's spot: hugging the taskbar
+        cx = l + (r - l - self.cur_w) // 2
+        by = b - self.cur_h - 8   # Wispr Flow's spot: hugging the taskbar
         return {
             "bottom-center": (cx, by),
             "bottom-left": (l + 16, by),
-            "bottom-right": (r - self.W - 16, by),
+            "bottom-right": (r - self.cur_w - 16, by),
             "top-center": (cx, t + 8),
         }
 
@@ -2248,7 +2294,7 @@ class Overlay:
             x, y = anchors.get(self.pos, anchors["bottom-center"])
         else:
             x, y = self.pos
-        self.root.geometry("%dx%d+%d+%d" % (self.W, self.H + 3, x, y))
+        self.root.geometry("%dx%d+%d+%d" % (self.cur_w, self.cur_h + 3, x, y))
 
     def _drag_start(self, e):
         self._grab = (e.x, e.y)
@@ -2277,6 +2323,7 @@ class Overlay:
         self.state = state
         self.fading = False
         self.idle_since = time.time() if state == "idle" else None
+        self._leave_rest()
         self.canvas.itemconfigure(self._ring, outline=self.DOTS[state])
         try:
             self.root.attributes("-alpha", 1.0)
@@ -2338,10 +2385,13 @@ class Overlay:
                 self.amps[i] += (0.8 - self.amps[i]) * 0.15
                 self.phases[i] += self.CURVE_SPEED[i] * 0.25
             self._redraw_curves()
-            if (self.idle_since and not self.fading
+            if (self.idle_since and not self.fading and not self.resting
                     and time.time() - self.idle_since > IDLE_FADE):
-                self.fading = True
-                self._fade_step(1.0)
+                if IDLE_REST == "fade":
+                    self.fading = True
+                    self._fade_step(1.0)
+                else:
+                    self._enter_rest()
         self.root.after(30, self._animate)
 
     # ---- event pump
@@ -2361,6 +2411,7 @@ class Overlay:
             self.canvas.itemconfigure(item, state=state)
 
     def _show_partial(self, text: str, duration: int = 1800):
+        self._leave_rest()      # there is nowhere to put text while resting
         self.partial_generation += 1
         generation = self.partial_generation
         fitted = self._fit_partial_text(text)

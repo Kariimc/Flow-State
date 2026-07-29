@@ -35,14 +35,20 @@ import os
 # re-export at a different resolution still lands in the right place.
 PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
 BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
-SPLIT_LEFT = 0.325                         # left slice ends here (past the badge)
+SPLIT_LEFT = 0.313                         # left slice ends here (past the badge)
 SPLIT_RIGHT = 0.802                        # right slice starts here
 CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
 CURVE_SAT = 30                             # above this chroma, a pixel is painted art
 
-# The live waveform keeps clear of the badge and of the panel's rounded right
-# end, both of which live inside the unstretched cap slices.
-WAVE_PAD = 0.06                            # of pill height, at each end
+# `PANEL_BOX` is what the paper measures on the art, and `_flatten_panel`
+# erases exactly that much of it - so it is not a styling knob. How much of
+# the paper the waveform is allowed to use is separate, and is:
+WAVE_BAND = (0.117, 0.910)                 # top and bottom, of pill height
+
+# The waveform runs from the badge to the paper's far end, so it reads as one
+# continuous trace rather than a short dash floating in the middle. Only the
+# badge holds it off, by this much of the pill's height.
+WAVE_PAD = 0.07
 
 KEY_COLOR = "#ff00ff"
 ALPHA_CUT = 128
@@ -67,26 +73,73 @@ class Panel:
     def width(self):
         return self.x1 - self.x0
 
+    def reach(self, x):
+        """Fraction of the amplitude available at `x`, 0 to 1.
+
+        The panel now runs all the way to the paper's far end, and that end
+        is round, so a trace at full amplitude would spill over the bezel
+        there. A Tk canvas has no clip path, so the amplitude is tapered to
+        the stadium instead - which reads better than a hard cut anyway: the
+        trace settles into the cap rather than being sliced off by it."""
+        radius = (self.y1 - self.y0) / 2.0
+        if radius <= 0:
+            return 1.0
+        straight_to = self.x1 - radius
+        if x <= straight_to:
+            return 1.0
+        drop = min(radius, x - straight_to)
+        return math.sqrt(max(0.0, 1.0 - (drop / radius) ** 2))
+
 
 def pill_layout(width, height):
     """Panel rectangle and badge circle (centre x, centre y, radius) for a
     pill of this size.
 
-    Derived from the art's fractions and the same three-slice split
-    `build_pill_image` uses, so the waveform lands inside the paper the
-    image actually draws rather than over a cap."""
-    left = SPLIT_LEFT * height / ART_RATIO
-    right = (1.0 - SPLIT_RIGHT) * height / ART_RATIO
-    pad = WAVE_PAD * height
-    panel = Panel(
-        round(left + pad),
-        round(PANEL_BOX[1] * height + 1),
-        round(width - right),
-        round(PANEL_BOX[3] * height - 1),
-    )
+    The panel spans the paper: it starts where the F badge stops blocking it
+    and ends at the paper's far edge, so the waveform reads as one unbroken
+    trace across the pill. Keying the left edge off the badge rather than off
+    the slice point means the gap stays the same whatever `SPLIT_LEFT` does
+    to the rebuild."""
     bx, by, br = BADGE
     badge = (bx * height / ART_RATIO, by * height, br * height)
+    panel = Panel(
+        round(badge[0] + badge[2] + WAVE_PAD * height),
+        round(WAVE_BAND[0] * height + 1),
+        round(width - (1.0 - PANEL_BOX[2]) * height / ART_RATIO),
+        round(WAVE_BAND[1] * height - 1),
+    )
     return panel, badge
+
+
+def rest_size(height, theme, assets_dir):
+    """Size of the resting pill: the same art at the narrowest width that
+    still keeps both caps, so all that is left is the F.
+
+    Falls back to the art's own proportions when the art cannot be read, so
+    the caller always gets a usable size."""
+    height = max(12, int(round(height)))
+    dims = _art_size(theme, assets_dir)
+    if dims is None:
+        return int(round(height * 1.45)), height
+    aw, ah = dims
+    scale = height / ah
+    lo, hi = int(SPLIT_LEFT * aw), int(SPLIT_RIGHT * aw)
+    left_w = max(1, round(lo * scale))
+    right_w = max(1, round((aw - hi) * scale))
+    return left_w + right_w + 1, height
+
+
+def _art_size(theme, assets_dir):
+    path = art_path(theme, assets_dir)
+    if not os.path.exists(path):
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(path) as art:
+            return art.size
+    except (ImportError, OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- pill art
@@ -227,7 +280,7 @@ PAPER = {"light": "#f4f1e6", "dark": "#2b2f34"}
 TEXT = {"light": "#6f685c", "dark": "#b9b3a6"}
 
 
-def grid_lines(panel, step=11):
+def grid_lines(panel, step=26):
     """Vertical hairline positions across the panel, in overlay pixels."""
     start = int(panel.x0) + step // 2
     return list(range(start, int(panel.x1), step))
@@ -261,13 +314,16 @@ class WaveStyle:
         xs = list(range(int(self.panel.x0), int(self.panel.x1) + 1, step))
         return xs or [int(self.panel.x0)]
 
-    def wave(self, amps, phases, n, cycles, count):
-        """The summed octave chord at sample `n`, as an offset from centre."""
+    def wave(self, amps, phases, n, cycles, count, x=None):
+        """The summed octave chord at sample `n`, as an offset from centre.
+
+        Scaled by the panel's reach at `x` so the trace tapers into the
+        paper's rounded end instead of running over the bezel."""
         total = 0.0
         for i in range(self.bands):
             k = 2 * math.pi * cycles[i] / max(1, count)
             total += amps[i] * math.sin(k * n + phases[i])
-        return total
+        return total if x is None else total * self.panel.reach(x)
 
     def build(self):
         raise NotImplementedError
@@ -316,7 +372,7 @@ class OctaveCurves(WaveStyle):
             coords = []
             for n, x in enumerate(self.xs):
                 coords.append(x)
-                coords.append(p.mid + a * math.sin(k * n + ph))
+                coords.append(p.mid + a * math.sin(k * n + ph) * p.reach(x))
             c.coords(self.curves[i], *coords)
             ty, tx = coords[-1], self.xs[-1]
             c.coords(self.tips[i], tx - 1, ty - 1.5, tx + 2, ty + 1.5)
@@ -361,8 +417,9 @@ class Bars(WaveStyle):
         for n, item in enumerate(self.items):
             level = self._band_level(amps, n)
             shimmer = 0.12 * math.sin(phases[n % self.bands] + n * 0.6)
-            half = max(0.6, level * (1.0 + shimmer))
             x = p.x0 + n * self.step
+            half = max(0.6, level * (1.0 + shimmer)) * p.reach(x + self.bar_w)
+            half = max(0.4, half)
             c.coords(item, x, p.mid - half, x + self.bar_w, p.mid + half)
 
 
@@ -390,7 +447,7 @@ class Trace(WaveStyle):
         for n, x in enumerate(self.xs):
             coords.append(x)
             coords.append(p.mid + self.wave(amps, phases, n,
-                                            self.CYCLES, count) * 0.42)
+                                            self.CYCLES, count, x) * 0.42)
         c.coords(self.items[0], *coords)
 
 
@@ -421,8 +478,8 @@ class Ribbon(WaveStyle):
         count = len(self.xs)
         top, bottom, centre = [], [], []
         for n, x in enumerate(self.xs):
-            env = abs(self.wave(amps, phases, n, self.CYCLES, count)) * 0.5
-            env = max(0.7, env)
+            env = abs(self.wave(amps, phases, n, self.CYCLES, count, x)) * 0.5
+            env = max(0.7 * p.reach(x), env)
             top += [x, p.mid - env]
             centre += [x, p.mid]
             bottom = [x, p.mid + env] + bottom
@@ -453,8 +510,8 @@ class Dots(WaveStyle):
         p, c = self.panel, self.canvas
         count = len(self.xs)
         for n, x in enumerate(self.xs):
-            env = abs(self.wave(amps, phases, n, self.CYCLES, count)) * 0.42
-            env = max(0.5, env)
+            env = abs(self.wave(amps, phases, n, self.CYCLES, count, x)) * 0.42
+            env = max(0.5 * p.reach(x), env)
             r = 0.9 + 0.7 * min(1.0, env / p.amp)
             c.coords(self.items[n], x - r, p.mid - env - r,
                      x + r, p.mid - env + r)

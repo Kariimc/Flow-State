@@ -1,6 +1,8 @@
+import os
 import queue
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -470,6 +472,7 @@ class DeliveryTests(unittest.TestCase):
         overlay.tips = ["tip-1", "tip-2"]
         overlay.amps = [3.0, 2.0]
         overlay.partial_generation = 0
+        overlay.resting = False
         overlay._redraw_curves = mock.Mock()
 
         overlay._show_partial("first phrase", duration=100)
@@ -534,22 +537,85 @@ class DeliveryTests(unittest.TestCase):
 
         overlay._restyle.assert_called_once_with(wave_style="bars", theme="dark")
 
-    def test_restyle_rebuilds_the_waveform_and_keeps_the_state_colour(self):
+    def test_restyle_rebuilds_the_pill_at_whatever_size_it_is_wearing(self):
         overlay = flow.Overlay.__new__(flow.Overlay)
         overlay.canvas = mock.Mock()
         overlay.theme = "light"
         overlay.wave_style = "curves"
         overlay.state = "recording"
-        overlay._ring = "ring"
-        overlay._build_wave = mock.Mock()
+        overlay.resting = False
+        overlay.rest_w, overlay.rest_h = 30, 14
+        overlay._set_size = mock.Mock()
 
         overlay._restyle(wave_style="ribbon", theme="light")
-
         self.assertEqual(overlay.wave_style, "ribbon")
-        overlay._build_wave.assert_called_once_with()
-        overlay.canvas.itemconfigure.assert_called_with(
-            "ring", outline=flow.Overlay.DOTS["recording"]
-        )
+        overlay._set_size.assert_called_once_with(
+            flow.Overlay.W, flow.Overlay.H)
+
+        overlay.resting = True
+        overlay._set_size.reset_mock()
+        overlay._restyle(wave_style="bars")
+        overlay._set_size.assert_called_once_with(30, 14)
+
+    def test_idle_rest_minimizes_to_the_badge_instead_of_fading(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.state = "idle"
+        overlay.fading = False
+        overlay.resting = False
+        overlay.phase = 0.0
+        overlay.amps = [0.0] * flow.SPEC_BANDS
+        overlay.phases = [0.0] * flow.SPEC_BANDS
+        overlay.panel = flow_pill.pill_layout(flow.Overlay.W, flow.Overlay.H)[0]
+        # long past the threshold; not 0.0, which reads as "never idle"
+        overlay.idle_since = time.time() - (flow.IDLE_FADE + 60)
+        overlay.root = mock.Mock()
+        overlay._redraw_curves = mock.Mock()
+        overlay._enter_rest = mock.Mock()
+        overlay._fade_step = mock.Mock()
+
+        with mock.patch.object(flow, "IDLE_REST", "minimize"):
+            overlay._animate()
+        overlay._enter_rest.assert_called_once_with()
+        overlay._fade_step.assert_not_called()
+
+        overlay._enter_rest.reset_mock()
+        with mock.patch.object(flow, "IDLE_REST", "fade"):
+            overlay._animate()
+        overlay._fade_step.assert_called_once_with(1.0)
+        overlay._enter_rest.assert_not_called()
+
+    def test_a_new_phrase_wakes_the_resting_pill(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.root = mock.Mock()
+        overlay.partial_font = mock.Mock()
+        overlay.partial_font.measure.side_effect = lambda v: len(v) * 8
+        overlay.partial_max_width = 160
+        overlay.partial_text = "partial-text"
+        overlay.partial_bg = "partial-bg"
+        overlay.curves = []
+        overlay.tips = []
+        overlay.partial_generation = 0
+        overlay.resting = True
+        overlay._leave_rest = mock.Mock()
+
+        overlay._show_partial("hello")
+
+        overlay._leave_rest.assert_called_once_with()
+
+    def test_the_resting_pill_is_only_wide_enough_for_the_badge(self):
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        w, h = flow_pill.rest_size(flow.Overlay.H * flow.REST_SCALE,
+                                   "light", assets)
+        self.assertLess(w, flow.Overlay.W / 2)
+        self.assertLess(h, flow.Overlay.H)
+        _panel, badge = flow_pill.pill_layout(w, h)
+        # the badge is the whole point of the resting pill, so it has to fit
+        # inside it with the caps still intact
+        self.assertGreater(badge[0] - badge[2], 0)
+        self.assertLess(badge[0] + badge[2], w)
+        self.assertGreater(2 * badge[2], h * 0.7)
 
     def test_delivery_precedes_history_and_survives_history_failure(self):
         calls = []

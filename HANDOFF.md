@@ -12,7 +12,7 @@ approval. The floating pill is now the shipped brand art rebuilt at bar size
 instead of a drawn stand-in, six waveform styles ship behind a new Appearance
 setting, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
-`waveform.png`. 144 tests pass, including 23 native Tk Hub tests and 15 new
+`waveform.png`. 148 tests pass, including 23 native Tk Hub tests and 19 new
 `test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
 Verified on Linux under Xvfb by photographing the real `Overlay` and the
 real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
@@ -150,7 +150,7 @@ Defaults live in the config block at the top of `flow.py`. `settings.json`
 (written by the Hub settings pages) overrides them through `load_settings()`.
 `TWEAKABLE` covers the six shortcuts, engine/injection, cleanup/profile,
 microphone and cues, audio/history retention, correction approval mode, theme,
-pill waveform style, and startup Hub behavior.
+pill waveform style, idle rest behaviour, and startup Hub behavior.
 The Hub marks changes that need a restart; use-time values apply immediately.
 
 ---
@@ -165,7 +165,7 @@ INK       #26231d   PAPER    #f8f5ee   HAIRLINE #e3dccb
 VERMILION #c8371e   AMBER    #e8912a   TEAL     #1f7f93
 ```
 
-**The pill** is a 190×26 bar built from the shipped brand art, not a redraw of
+**The pill** is a 125×18 bar built from the shipped brand art, not a redraw of
 it. `flow_pill.build_pill_image()` rebuilds `assets/pill-light.png` /
 `pill-dark.png` at bar size in three parts — the left cap with the F badge and
 the right cap keep the art's own proportions, and the flat middle between them
@@ -181,6 +181,23 @@ Recording state lives on a ring around the F badge: the art owns the badge, so
 recolouring a ring keeps the brand mark and still reads at a glance. It
 replaced the drawn microphone glyph, which had nowhere to sit once the art
 arrived.
+
+The waveform spans the paper — from where the F badge stops blocking it to the
+paper's far edge — so it reads as one continuous trace rather than a short dash
+floating in the middle. That end is round, and a Tk canvas has no clip path, so
+`Panel.reach(x)` tapers the amplitude into the stadium instead of a hard cut:
+the trace settles into the cap rather than being sliced by it. Every style
+multiplies by it. Two constants that used to be one:
+
+- `PANEL_BOX` is what the paper *measures* on the art, and `_flatten_panel`
+  erases exactly that much — so it is not a styling knob.
+- `WAVE_BAND` is how much of that paper the waveform may use, and is.
+
+**Idle rest** (`IDLE_REST`): after `IDLE_FADE` seconds the pill shrinks to the
+F rather than fading away — `rest_size()` picks the narrowest width that still
+keeps both caps, and `Overlay._set_size()` rebuilds the pill at it. The resting
+pill stays on screen and stays draggable; any state change or new phrase wakes
+it back to full width. Set `IDLE_REST = "fade"` for the original behaviour.
 
 **Waveform styles**: six, in `flow_pill.STYLES`, chosen in Appearance and saved
 as `WAVE_STYLE`. All six read the same six octave bands (80 Hz–5 kHz,
@@ -200,7 +217,7 @@ coordinates in `apply()` — rebuilding items every frame is what made an earlie
 version choppy. ~33 fps via `after(30, ...)`. Styles that draw in a single
 colour flip ink with the theme, or they vanish into the dark panel. Quiet high
 octaves are boosted with a sqrt so the whole chord stays visible. The pill
-fades out after `IDLE_FADE` seconds and never steals keyboard focus
+rests after `IDLE_FADE` seconds and never steals keyboard focus
 (WS_EX_NOACTIVATE).
 
 Saving Appearance restyles the *live* pill through the overlay's own event
@@ -247,7 +264,7 @@ icons as a fallback. The `.ico` files stay generated (gitignored) under
 **Overlay pill** (`Overlay` + `flow_pill`): the pill *body* is now the shipped
 `assets/pill-*.png` art, rebuilt at bar size; the waveform on top of it is
 still live and voice-reactive, animated per frame. The art is never used as a
-flat 190×26 bitmap — squashing a 2.7:1 stadium into a 7:1 bar, or letting its
+flat 125×18 bitmap — squashing a 2.7:1 stadium into a 7:1 bar, or letting its
 painted curves sit under the live ones, is what kept it out of the overlay
 before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
@@ -334,7 +351,7 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 144 tests.
+  `test_flow_pill.py` — 148 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.

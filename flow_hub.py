@@ -102,10 +102,14 @@ class PillPreview(tk.Canvas):
     preview would otherwise be ringed in magenta. Levels are canned: the
     preview shows how a style moves, not what the microphone hears."""
 
-    W, H = 190, 26
     STEP_MS = 45
 
     def __init__(self, parent, theme_var, style_var, app, colors):
+        # The overlay owns the pill's size; the preview follows it rather
+        # than carrying its own copy that can drift.
+        overlay = getattr(app, "Overlay", None)
+        self.W = getattr(overlay, "W", 125)
+        self.H = getattr(overlay, "H", 18)
         super().__init__(parent, width=self.W, height=self.H + 2,
                          bg=colors["paper"], highlightthickness=0)
         self.theme_var = theme_var
