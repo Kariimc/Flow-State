@@ -17,6 +17,23 @@ the line.
 
 ---
 
+## Do it the way I asked. You do not price the work.
+
+Do not decide part of a request is too expensive, do a cheaper version, and
+report it as done. That judgement is not yours.
+
+- Do not narrow scope silently. If I name a category, do all of it, or tell me
+  what you are leaving out **before** you start.
+- Do not substitute a cheaper form of the thing I asked for.
+- Do not tell me something is fixed without looking at what I will look at.
+- Do not hand work back to me that you could do yourself. Check whether it is
+  possible before asking.
+- When I tell you something is wrong, it is wrong. Go find the mechanism
+  instead of arguing from your diff.
+
+If it genuinely cannot be done as asked, say so plainly and up front and let
+me decide. Never decide for me by quietly delivering less.
+
 ## Interactive prototypes drive the real app. Always.
 
 When I ask for a prototype, workbench, mock-up, demo, "something I can click
