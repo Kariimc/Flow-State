@@ -3,10 +3,12 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from tkinter import font as tkfont
 from types import SimpleNamespace
 from unittest import mock
 
 import flow
+import flow_hub
 import flow_pill
 from flow_hub import Hub, PillPreview
 
@@ -234,6 +236,75 @@ class HubControlTests(unittest.TestCase):
         self.assertEqual(saved["CORRECTION_MODE"], "always_review")
         flow.set_autostart.assert_called_once()
         footer["Reset page"].invoke()
+
+    def test_no_sidebar_label_is_given_less_room_than_its_own_text(self):
+        """The sidebar is a hard width and the fonts are not, so this asserts
+        the fit in whatever fonts the machine actually resolved. It is the
+        check that was missing when the wordmark clipped on Windows and fitted
+        everywhere the substitute fonts were narrower.
+
+        It measures allotted width against text width rather than a frame's
+        requested width against `SIDEBAR_W`: a row that asks for too much is
+        not squeezed evenly, so the visible casualty was the delivery badge,
+        cut to 13px of the 20 its count needed, while the frame around it
+        still looked plausible.
+
+        Every page is selected in turn because the selected row is the wide
+        one - `show_page` swaps its label to Semibold - and every badge is
+        given a two-digit count, because a row that holds "1" today has to
+        hold "12" the first time the queue backs up."""
+        self.root.update_idletasks()
+        self.hub._update_delivery_badge(99)
+        self.hub._update_recovery_badge(99)
+        self.hub._update_accuracy_badge(99)
+        for key, _label in flow_hub.Hub.NAV:
+            self.hub.show_page(key)
+            self.hub.top.update_idletasks()
+            for label in self._sidebar_labels(self.hub.sidebar):
+                text = label.cget("text")
+                if not text:
+                    continue
+                metrics = tkfont.Font(root=self.root, font=label.cget("font"))
+                needs = metrics.measure(text) + 2 * int(label.cget("padx"))
+                with self.subTest(page=key, text=text):
+                    self.assertGreaterEqual(
+                        label.winfo_width(), needs,
+                        "on %s, %r needs %dpx and was given %dpx"
+                        % (key, text, needs, label.winfo_width()),
+                    )
+
+    def test_the_sidebar_type_shrinks_when_the_sidebar_does(self):
+        """The fit above passes on any machine whose fonts happen to be
+        narrow, which is exactly how the Windows clipping got shipped from
+        here. This asserts the mechanism instead of the outcome: squeeze the
+        sidebar and the wordmark and the nav labels must both come down. It
+        fails on a fitting loop that has been disabled or wired to a font it
+        does not actually draw with, whatever fonts the machine resolved."""
+        def build(width):
+            with mock.patch.object(flow_hub, "SIDEBAR_W", width):
+                hub = Hub(self.root, flow)
+                self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
+                self.root.update_idletasks()
+                mark = self._sidebar_labels(hub.sidebar)[0]      # the F
+                sizes = (tkfont.Font(root=self.root, font=mark.cget("font")).cget("size"),
+                         hub._nav_size)
+                hub.top.destroy()
+                return sizes
+
+        roomy, tight = build(flow_hub.SIDEBAR_W), build(96)
+        self.assertLess(tight[0], roomy[0],
+                        "the wordmark held its size in a 96px sidebar")
+        self.assertLess(tight[1], roomy[1],
+                        "the nav labels held their size in a 96px sidebar")
+
+    @classmethod
+    def _sidebar_labels(cls, widget, found=None):
+        found = [] if found is None else found
+        if widget.winfo_class() == "Label":
+            found.append(widget)
+        for child in widget.winfo_children():
+            cls._sidebar_labels(child, found)
+        return found
 
     def test_appearance_uses_the_real_icon_family(self):
         self.hub.show_page("appearance")
