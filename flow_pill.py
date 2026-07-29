@@ -85,6 +85,9 @@ GEM_TINT = (0.84, 0.89, 1.00)
 GEM_EDGE = (14.0, 46.0)     # colour distance from the paper: fade in, full
 
 KEY_COLOR = "#ff00ff"
+# Used instead of the key wherever "-transparentcolor" is not honoured, so
+# what shows around the pill is a neutral and never a magenta box.
+FALLBACK_KEY = "#3a3a3a"
 ALPHA_CUT = 128
 
 # The shipped art's height / width. A slice `f` of the art's width is

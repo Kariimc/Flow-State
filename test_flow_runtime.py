@@ -670,6 +670,29 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotEqual(pixels.getpixel((h // 2, h // 2)), keyed,
                             "the middle is transparent, so there is no badge")
 
+    def test_the_key_colour_is_never_left_visible(self):
+        """`-transparentcolor` is Windows-only and is not always honoured.
+        Wherever it is not, every pixel of the key is drawn - an #ff00ff box
+        around the pill, which is far worse than a square of neutral. So the
+        pill keys to the neutral in that case instead, and the magenta is
+        only ever used when it is actually going to disappear."""
+        self.assertNotEqual(flow_pill.FALLBACK_KEY, flow_pill.KEY_COLOR)
+        rgb = tuple(int(flow_pill.FALLBACK_KEY[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertLess(max(rgb) - min(rgb), 12,
+                        "the fallback key is not neutral")
+
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        for key in (flow_pill.KEY_COLOR, flow_pill.FALLBACK_KEY):
+            with self.subTest(key=key):
+                want = tuple(int(key[i:i + 2], 16) for i in (1, 3, 5))
+                rest = flow_pill.build_rest_image(24, "light", assets, key=key)
+                self.assertEqual(rest.convert("RGB").getpixel((0, 0)), want,
+                                 "the corner is not the key it was asked for")
+                bar = flow_pill.build_pill_image(90, 18, "light", assets,
+                                                 key=key)
+                self.assertEqual(bar.convert("RGB").getpixel((0, 0)), want)
+
     def test_delivery_precedes_history_and_survives_history_failure(self):
         calls = []
 
