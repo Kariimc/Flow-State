@@ -82,6 +82,31 @@ squeezing a container makes the right thing give. `test_flow_hub.py` has
 both patterns, including a guard that skips labels whose font family was
 substituted, because those metrics are not the product's.
 
+#### A fixed width that has to hold text is a bug waiting to ship
+
+This has now cost three rounds, each one a clean local render and a broken
+Windows one. The concrete rule:
+
+**Any container sized in pixels that must hold text is a floor, not an
+answer.** Measure what has to fit with `tkfont.Font(...).measure()` and take
+the larger. `Hub._sidebar_width()` is the pattern.
+
+And when it does not fit, be deliberate about what gives, because the
+default is always wrong:
+
+- **Never shave the type.** `TYPE_SCALE` and the padding scales are tuned
+  values; a fitting loop that steps fonts under them overrides a decision
+  already made.
+- **Never silently drop an element.** `min(BRAND_MARK, room)` falling under
+  a minimum deleted the brand mark outright on Windows — the app shipped
+  with no logo and nothing said so.
+- **Never let Tk decide.** `pack` hands out space in packing order, so an
+  expanding label starves whatever was added after it. A nav count added
+  last got seven pixels of the twenty it needed.
+
+Grow the container. If something genuinely must give, make it an image
+rather than type, and put a test on which one gives.
+
 The same applies to the overlay: the layered window, its `#ff00ff`
 transparency key and `WS_EX_NOACTIVATE` are Windows-only and unverifiable
 here. Say so rather than implying they were tested.
