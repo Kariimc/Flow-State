@@ -363,11 +363,16 @@ class BadgeSourceTests(unittest.TestCase):
                           "assets")
 
     def test_it_falls_back_to_the_pill_art_when_no_badge_asset_is_shipped(self):
-        found = flow_pill.badge_source("light", self.ASSETS)
-        self.assertIsNotNone(found)
-        art, bx, by, br = found
-        self.assertEqual(art.size, (922, 337), "not the pill art")
-        self.assertAlmostEqual(br, flow_pill.BADGE[2] * 337, places=3)
+        """The badge assets ship, so this has to build a folder without them
+        rather than read the real one - otherwise it tests nothing and only
+        looks like it passes."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("pill-light.png", "pill-dark.png"):
+                shutil.copy(os.path.join(self.ASSETS, name),
+                            os.path.join(folder, name))
+            art, bx, by, br = flow_pill.badge_source("light", folder)
+            self.assertEqual(art.size, (922, 337), "not the pill art")
+            self.assertAlmostEqual(br, flow_pill.BADGE[2] * 337, places=3)
 
     def test_a_shipped_badge_asset_wins_and_is_read_as_a_full_frame_disc(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -382,9 +387,11 @@ class BadgeSourceTests(unittest.TestCase):
             self.assertEqual(art.size, (side, side))
             self.assertAlmostEqual(bx, side / 2.0)
             self.assertAlmostEqual(by, side / 2.0)
-            # the crop reach must land back on the frame it came from, or the
-            # disc would be cut smaller than the asset that was supplied
-            self.assertAlmostEqual(br * flow_pill.BADGE_CROP, side / 2.0)
+            # a shipped asset is cut at BADGE_ASSET_REACH of the badge's
+            # radius, so the disc is that fraction of the frame. Reading the
+            # frame as the disc keeps the pill bezel it was padded with.
+            self.assertAlmostEqual(br * flow_pill.BADGE_ASSET_REACH,
+                                   side / 2.0)
 
             # the dark theme has no asset, so it still comes off the pill art
             dark_art, _bx, _by, _br = flow_pill.badge_source("dark", folder)

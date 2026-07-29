@@ -36,6 +36,10 @@ import os
 PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
 BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
 BADGE_CROP = 1.06          # crop past the badge's rim so it keeps its edge
+# A shipped badge asset is cut from the pill art at this much of the badge's
+# radius, so its disc is this fraction of the frame. Without it the frame is
+# mistaken for the disc and the crop keeps the pill bezel it was padded with.
+BADGE_ASSET_REACH = 1.30
 # The badge lands at ~34px from a 271px crop. An 8:1 downscale is correct and
 # soft - the F's serifs and the crystal's facets are two or three pixels wide
 # by the end of it - so the edges are put back afterwards. 120%: enough to
@@ -230,15 +234,26 @@ def _flatten_panel(rgb, sat, size):
     return out
 
 
-def _gem_mask(size):
+def badge_at(size):
+    """Where the badge sits in a full pill-art frame."""
+    w, h = size
+    return BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+
+
+def _gem_mask(size, at=None):
     """The crystal's outline, rasterised. A polygon beats a colour key here:
     the crystal's pale facets and the badge's cream paper overlap in every
-    channel, and only the shape tells them apart."""
+    channel, and only the shape tells them apart.
+
+    `at` is the badge's (centre x, centre y, radius). It is passed rather
+    than derived because the badge is also rendered on its own, from a
+    high-resolution asset that is only the badge - where BADGE's fractions,
+    which are relative to a whole pill, mean nothing."""
     from PIL import Image, ImageDraw
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     points = [(bx - br + fx * 2 * br, by - br + fy * 2 * br)
               for fx, fy in GEM_POLY]
     shape = Image.new("L", (w, h), 0)
@@ -246,7 +261,7 @@ def _gem_mask(size):
     return np.asarray(shape) > 0
 
 
-def _obsidian(rgb, size, gem):
+def _obsidian(rgb, size, gem, at=None):
     """Recut the crystal in obsidian.
 
     Volcanic glass is not a dark diamond - it is near-opaque, so almost all
@@ -260,7 +275,7 @@ def _obsidian(rgb, size, gem):
     than becoming black notches."""
     import numpy as np
 
-    paper = np.median(rgb[gem_ring(size, gem)], axis=0)
+    paper = np.median(rgb[gem_ring(size, gem, at)], axis=0)
     dist = np.abs(rgb - paper).mean(axis=2)
     lo, hi = GEM_EDGE
     weight = np.clip((dist - lo) / (hi - lo), 0.0, 1.0) * gem
@@ -279,19 +294,19 @@ def _obsidian(rgb, size, gem):
     return out.astype(np.int16)
 
 
-def gem_ring(size, gem):
+def gem_ring(size, gem, at=None):
     """Badge pixels that are plainly paper: inside the badge, outside the
     crystal, and outside the mark's own colours."""
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     ys = np.arange(h)[:, None]
     xs = np.arange(w)[None, :]
     return (np.hypot(xs - bx, ys - by) <= br * 0.9) & ~gem
 
 
-def _holofoil(rgb, size, skip=None):
+def _holofoil(rgb, size, skip=None, at=None):
     """Give the badge's F the iridescence of a holofoil card.
 
     The F and its diamond are the only blue things inside the badge - the
@@ -307,7 +322,7 @@ def _holofoil(rgb, size, skip=None):
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     ys = np.arange(h)[:, None]
     xs = np.arange(w)[None, :]
     inside = np.hypot(xs - bx, ys - by) <= br * 0.94
@@ -335,6 +350,22 @@ def _holofoil(rgb, size, skip=None):
     out[mark] = np.clip(
         rgb[mark] * (1.0 - HOLO_BLEND) + foil[mark] * HOLO_BLEND, 0, 255)
     return out.astype(np.int16)
+
+
+def _finish(art, at):
+    """Holofoil the F, recut the crystal in obsidian. Shared by the pill and
+    by a badge rendered on its own, so the two cannot come out different."""
+    import numpy as np
+    from PIL import Image
+
+    size = art.size
+    a = np.asarray(art).astype(np.int16)
+    rgb, alpha = a[:, :, :3], a[:, :, 3]
+    gem = _gem_mask(size, at)
+    if HOLO_BLEND > 0:
+        rgb = _holofoil(rgb, size, skip=gem, at=at)
+    rgb = _obsidian(rgb, size, gem, at=at)
+    return Image.fromarray(np.dstack([rgb, alpha]).astype(np.uint8), "RGBA")
 
 
 def _finished_art(theme, assets_dir):
@@ -392,7 +423,10 @@ def badge_source(theme, assets_dir):
             from PIL import Image
             art = Image.open(hi).convert("RGBA")
             w, h = art.size
-            return art, w / 2.0, h / 2.0, min(w, h) / 2.0 / BADGE_CROP
+            at = (w / 2.0, h / 2.0, min(w, h) / 2.0 / BADGE_ASSET_REACH)
+            # the same treatment the pill gets, or the sidebar would show a
+            # plain steel F beside a pill wearing holofoil and obsidian
+            return _finish(art, at), at[0], at[1], at[2]
         except (OSError, ValueError, ImportError):
             pass
     art = _finished_art(theme, assets_dir)
