@@ -2050,7 +2050,14 @@ class Overlay:
     SNAP_DIST = 150
     POS_FILE = os.path.join(BASE_DIR, "overlay_pos.txt")
 
-    def __init__(self):
+    def __init__(self, master=None):
+        """The floating bar.
+
+        `master` exists so the layout workbench can put the real pill on
+        screen beside the real Hub. Without it this owns the process's root
+        window, which is right for the app and impossible to embed - a second
+        `tk.Tk()` is a second interpreter that cannot share images with the
+        first. The app passes nothing and is unchanged."""
         self.state = None
         self.phase = 0.0
         self.idle_since = None
@@ -2059,12 +2066,17 @@ class Overlay:
         self.hub = None
         self.theme = flow_pill.theme_name(THEME)
         self.wave_style = WAVE_STYLE
-        self.root = tk.Tk()
+        self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.withdraw()
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        # everything magenta becomes see-through -> true rounded pill
-        self.root.attributes("-transparentcolor", flow_pill.KEY_COLOR)
+        # everything magenta becomes see-through -> true rounded pill.
+        # Windows only; elsewhere the key colour just shows as magenta, which
+        # is what the workbench sees when it is run off Windows.
+        try:
+            self.root.attributes("-transparentcolor", flow_pill.KEY_COLOR)
+        except tk.TclError:
+            pass
         self.root.configure(bg=flow_pill.KEY_COLOR)
         self.canvas = tk.Canvas(self.root, width=self.W, height=self.H + 3,
                                 bg=flow_pill.KEY_COLOR, highlightthickness=0)

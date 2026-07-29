@@ -5,7 +5,11 @@ and the two ways it can do that quietly are the ones under test: reflowing a
 value that did not change, and eating the comment that explains it."""
 import os
 import sys
+import tempfile
+import tkinter as tk
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "tools", "workbench"))
@@ -108,6 +112,117 @@ class KnobTableTests(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertIn(target, workbench.FILES)
 
+class EmbeddedPillTests(unittest.TestCase):
+    """The workbench's docstring claimed it drove the real `flow.Overlay`
+    while it built no overlay at all, so the pill could only ever be seen as
+    a full bar - and the one geometry with its own constant, the rested F,
+    was the one you could not look at. These pin both halves."""
+
+    def setUp(self):
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+
+    def pill(self):
+        overlay = workbench.flow.Overlay(master=self.root)
+        self.addCleanup(overlay.root.destroy)
+        return overlay
+
+    def test_the_overlay_can_be_embedded_beside_another_window(self):
+        """Without a master it owns the process root, which cannot be put
+        next to the Hub - a second `tk.Tk()` is a second interpreter."""
+        overlay = self.pill()
+        self.assertIsInstance(overlay.root, tk.Toplevel)
+        self.assertIs(overlay.root.master, self.root)
+
+    def test_resting_follows_REST_SCALE_and_is_reversible(self):
+        overlay = self.pill()
+        full = (overlay.cur_w, overlay.cur_h)
+
+        sizes = {}
+        for scale in (0.5, 0.8, 1.0):
+            with mock.patch.object(workbench.flow, "REST_SCALE", scale):
+                overlay.rest_w, overlay.rest_h = workbench.flow_pill.rest_size(
+                    overlay.H * scale, overlay.theme,
+                    workbench.flow.ASSETS_DIR)
+                overlay.resting = False
+                overlay._enter_rest()
+                sizes[scale] = (overlay.cur_w, overlay.cur_h)
+                overlay._leave_rest()
+
+        for scale, size in sizes.items():
+            with self.subTest(scale=scale):
+                self.assertLess(size[0], full[0],
+                                "rest at %s was not smaller than the bar" % scale)
+        self.assertLess(sizes[0.5], sizes[0.8])
+        self.assertLess(sizes[0.8], sizes[1.0])
+        self.assertEqual((overlay.cur_w, overlay.cur_h), full,
+                         "leaving rest did not restore the bar")
+
+    def test_the_panel_itself_puts_a_real_pill_on_screen(self):
+        """The one that matters, and the one that was missing.
+
+        Testing that `Overlay` *can* be embedded says nothing about whether
+        the workbench embeds it - it did not, for a whole release, while its
+        docstring said it did. So this builds the actual panel and asks the
+        object it built."""
+        import test_flow_hub as hub_tests
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        patches = [
+            mock.patch.object(workbench.flow, "BASE_DIR", temp.name),
+            mock.patch.object(workbench.flow, "DICT", SimpleNamespace(
+                path=os.path.join(temp.name, "dictionary.txt"))),
+            mock.patch.object(workbench.flow, "HISTORY", hub_tests.FakeHistory()),
+            mock.patch.object(workbench.flow, "CORRECTIONS", hub_tests.FakeCorrections()),
+            mock.patch.object(workbench.flow, "RECOVERY", hub_tests.FakeRecovery()),
+            mock.patch.object(workbench.flow, "DELIVERY", hub_tests.FakeDelivery()),
+            mock.patch.object(workbench.flow, "get_autostart", return_value=False),
+            mock.patch.object(workbench.flow, "available_microphones", return_value=[]),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        panel = workbench.Workbench(self.root)
+
+        def teardown():
+            # before the root goes, and in this order: the Hub schedules
+            # `after` callbacks on its own toplevel, so cancelling them after
+            # that toplevel is gone is what raises "can't delete Tcl command"
+            hub_tests.cancel_tk_callbacks(self.root, panel.hub.top)
+            for window in (panel.overlay.root, panel.hub.top):
+                try:
+                    window.destroy()
+                except tk.TclError:
+                    pass
+
+        self.addCleanup(teardown)
+        self.root.update_idletasks()
+
+        self.assertIsNotNone(panel.overlay, "the panel built no pill")
+        self.assertIsInstance(panel.overlay.root, tk.Toplevel)
+        full = (panel.overlay.cur_w, panel.overlay.cur_h)
+
+        panel.rest_var.set("rested (the F)")
+        self.root.update_idletasks()
+        rested = (panel.overlay.cur_w, panel.overlay.cur_h)
+        self.assertLess(rested[0], full[0],
+                        "the rest control did not shrink the pill")
+
+        panel.rest_var.set("full bar")
+        self.root.update_idletasks()
+        self.assertEqual((panel.overlay.cur_w, panel.overlay.cur_h), full)
+
+        panel.state_var.set("idle")
+        self.root.update_idletasks()
+        self.assertEqual(panel.overlay.state, "idle")
+
+    def test_the_panel_offers_every_state_the_pill_can_be_in(self):
+        """A state missing from the list is a state that cannot be tuned."""
+        self.assertEqual(set(workbench.STATES),
+                         set(workbench.flow.Overlay.DOTS))
 
 if __name__ == "__main__":
     unittest.main()
