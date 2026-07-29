@@ -4,7 +4,11 @@ __pycache__/
 *.pyc
 
 # Editor / tooling local state
-.claude/
+.claude/*
+# except the hooks, which have to travel with the repo to enforce anything
+!.claude/settings.json
+!.claude/hooks/
+!.claude/hooks/*.py
 .vscode/
 .idea/
 
