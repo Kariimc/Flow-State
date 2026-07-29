@@ -1,8 +1,8 @@
 # Flow State - Progress
 
-**Updated:** 2026-07-14
-**Last verified:** Candidate branch `fix/waveform-text-transition` contains the reviewed waveform/text handoff and the real Appearance icon-family sample. All 122 tests passed in 83.810s, including 20 native Tk Hub tests, and all eight Python/test/benchmark files compile. Browser review confirmed text fully owns the pill while rendering, the waveform returns from a flat baseline after the latest phrase expires, both icon assets load at their real 256x256 size, and both preview consoles are clean. The focused regression test first failed because waveform items remained visible, then passed after the fix. PID 23372 is still the previous merged `main` build until this branch receives fresh merge approval and the app is restarted.
-**Documentation audit:** README and HANDOFF describe the 122-test candidate, the mutually exclusive waveform/text phases, and the actual Desktop/Hub and tray icon family. The three existing local review artifacts remain untracked and excluded.
+**Updated:** 2026-07-29
+**Last verified:** Candidate branch `claude/pill-waveform-styles-fjqotu` replaces the drawn floating pill with the shipped brand art and adds six selectable waveform styles. 143 tests pass, including 23 native Tk Hub tests and 14 new `test_flow_pill.py` tests, and all nine Python/test/benchmark files compile. Verified off-Windows under Xvfb by photographing the real `Overlay` and the real Hub Appearance page in both themes across all six styles: the rebuilt pill keeps circular caps and an even bezel at bar size, the art's painted waveform is gone from the panel, and the live waveform draws on the artwork's own paper. Two Hub tests fail off-Windows for environment reasons only (Linux font metrics in the history-width check, and the Win32 edit-control snapshot); both pass the same way on the base commit. **This branch has not run on Windows yet** - layered-window transparency and `WS_EX_NOACTIVATE` cannot be exercised elsewhere, so the merged build still needs a real launch plus a controlled IPC restart.
+**Documentation audit:** README, HANDOFF, and CONTINUE describe the four production modules, the 143-test suite, the six waveform styles, and the three asset-keying routes in `assets/build_assets.py`.
 
 ## Where We Are
 
@@ -134,10 +134,14 @@ learned corrections independently of History.
 
 ## Do Next
 
-Get fresh approval to merge `fix/waveform-text-transition` into `main`, push the
-merge, then close only PID 23372 through Flow State IPC and start the merged
-build. After that, collect corrected labels for 12 History entries that have
-saved audio before downloading or ranking any candidate engine.
+Run `claude/pill-waveform-styles-fjqotu` on Windows before merging: launch it,
+confirm the pill's transparency key really cuts out (the rebuilt art is
+composited onto `#ff00ff` with a hard 1-bit cut, which only Windows layered
+windows honour), step through all six waveform styles in Appearance, and check
+that saving restyles the live pill without a restart. Then get merge approval,
+push the merge, close only the running PID through Flow State IPC, and start the
+merged build. After that, collect corrected labels for 12 History entries that
+have saved audio before downloading or ranking any candidate engine.
 
 ## Don't Forget
 
@@ -226,3 +230,7 @@ saved audio before downloading or ranking any candidate engine.
   password fields; unsupported apps use manual History correction.
 - 2026-07-14 - Audited every tracked project document against the merged modules, Hub navigation, icons, feature status, and 97-test suite. Replaced active-branch and isolated-build wording with shipped state, labeled research/wargames as historical artifacts, corrected migration/runtime-data guidance, and verified every local Markdown file reference.
 - 2026-07-14 - Made waveform and rendered text mutually exclusive pill modes. Each phrase owns a generation-bound timeout, so an older timer cannot hide newer text; once the latest phrase expires, the waveform returns from a flat baseline. Appearance now previews the real Desktop/Hub and tray icon files instead of a fake glyph.
+- 2026-07-29 - Replaced the drawn overlay pill with the shipped `assets/pill-*.png` art rather than squashing it to bar size: the caps keep the art's proportions and only the flat middle is stretched, so a 2.7:1 stadium becomes a 7:1 bar with circular caps and an even bezel. The art's painted waveform is flattened row by row first, because leaving it under the live curves would have shown two waveforms at once - that conflict is why the art had stayed out of the overlay until now. State moved from the drawn microphone glyph to a ring around the F badge, since the art owns the badge.
+- 2026-07-29 - Shipped six waveform styles (octave curves, bars, single trace, ribbon, dots, pulse) behind a new `WAVE_STYLE` setting, in a shared `flow_pill.py` that both the overlay and the Hub's Appearance preview draw from, so the preview is the real pill and not a mock-up. Every style creates its items once and only moves coordinates, keeping the frame cost that an earlier rebuild-per-frame version lost. Saving Appearance restyles the live pill through the overlay's own event queue instead of waiting for a restart. Nothing in the repo documented a researched style list, so the set covers the shapes the local-dictation ecosystem actually converges on; the registry is one class each, so adding or dropping one is a small change.
+- 2026-07-29 - Fixed `assets/build_assets.py` on its own terms rather than hand-editing the PNGs. The pills are masked to measured outer bounds because their drop shadow reads as subject and inflated the detected box, which is what left bare export checkerboard along the bottom of both shipped pills; the dark pill additionally has a vignetted checkerboard whose two shades differ by about four luminance levels, below the noise floor of any key or periodicity fit. The waveform moved from a global luminance key to a chroma key, since its curves are the only saturated thing in frame - the old key bit chunks out of strokes wherever one desaturated. The desktop icon still has the same detected-box bleed and was left alone, out of scope here.
+

@@ -1,3 +1,4 @@
+import queue
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ import numpy as np
 import benchmark_flow
 import flow
 import flow_hub
+import flow_pill
 
 
 class ImmediateThread:
@@ -496,6 +498,58 @@ class DeliveryTests(unittest.TestCase):
                 overlay.canvas.itemconfigure.call_args_list,
             )
         self.assertEqual(overlay.amps, [0.0, 0.0])
+
+    def test_every_shipped_waveform_style_is_a_saveable_setting(self):
+        self.assertIn("WAVE_STYLE", flow.TWEAKABLE)
+        self.assertIn(flow.WAVE_STYLE, flow_pill.STYLE_KEYS)
+        self.assertGreater(len(flow_pill.STYLE_KEYS), 1)
+
+    def test_overlay_hands_levels_to_the_selected_style_rather_than_redrawing(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.wave = mock.Mock()
+        overlay.amps = [1.0, 2.0]
+        overlay.phases = [0.3, 0.4]
+
+        overlay._redraw_curves()
+
+        overlay.wave.apply.assert_called_once_with([1.0, 2.0], [0.3, 0.4])
+
+    def test_saving_appearance_restyles_the_live_pill_without_a_restart(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.root = mock.Mock()
+        overlay.hub = None
+        overlay.state = None
+        overlay._restyle = mock.Mock()
+        overlay._show_partial = mock.Mock()
+        overlay._show = mock.Mock()
+        overlay._hide_partial = mock.Mock()
+        payload = {"wave_style": "bars", "theme": "dark"}
+
+        with mock.patch.object(
+            flow, "ui_events", queue.Queue()
+        ) as events:
+            events.put(("appearance", payload))
+            overlay._poll()
+
+        overlay._restyle.assert_called_once_with(wave_style="bars", theme="dark")
+
+    def test_restyle_rebuilds_the_waveform_and_keeps_the_state_colour(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.theme = "light"
+        overlay.wave_style = "curves"
+        overlay.state = "recording"
+        overlay._ring = "ring"
+        overlay._build_wave = mock.Mock()
+
+        overlay._restyle(wave_style="ribbon", theme="light")
+
+        self.assertEqual(overlay.wave_style, "ribbon")
+        overlay._build_wave.assert_called_once_with()
+        overlay.canvas.itemconfigure.assert_called_with(
+            "ring", outline=flow.Overlay.DOTS["recording"]
+        )
 
     def test_delivery_precedes_history_and_survives_history_failure(self):
         calls = []
@@ -1737,6 +1791,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
             "sound_var": True,
             "save_audio_var": True,
             "theme_var": "light",
+            "wave_style_var": flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
             "open_hub_var": False,
             "autostart_var": False,
         }.items():

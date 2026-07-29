@@ -1,0 +1,222 @@
+import math
+import os
+import unittest
+
+import numpy as np
+from PIL import Image
+
+import flow_pill
+
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+
+class FakeCanvas:
+    """Records what a style draws, so the styles can be exercised without a
+    display. Every style is only allowed to create items in build() and to
+    move them in apply(), which is exactly what this can tell apart."""
+
+    def __init__(self):
+        self.items = {}
+        self.moves = []
+        self._next = 0
+
+    def _create(self, kind, coords):
+        self._next += 1
+        self.items[self._next] = {"kind": kind, "coords": list(coords)}
+        return self._next
+
+    def create_line(self, *coords, **_kw):
+        return self._create("line", coords)
+
+    def create_rectangle(self, *coords, **_kw):
+        return self._create("rectangle", coords)
+
+    def create_oval(self, *coords, **_kw):
+        return self._create("oval", coords)
+
+    def create_polygon(self, *coords, **_kw):
+        return self._create("polygon", coords)
+
+    def coords(self, item, *values):
+        self.moves.append(item)
+        self.items[item]["coords"] = list(values)
+
+    def itemconfigure(self, *_args, **_kw):
+        pass
+
+    def delete(self, item):
+        self.items.pop(item, None)
+
+
+def levels(panel, bands=6):
+    return [0.8 + (math.sin(i * 1.3) + 1) / 2 * (panel.amp - 0.8)
+            for i in range(bands)]
+
+
+class WaveStyleTests(unittest.TestCase):
+    def setUp(self):
+        self.panel, self.badge = flow_pill.pill_layout(190, 26)
+
+    def test_every_advertised_style_is_selectable_and_labelled(self):
+        self.assertEqual(len(flow_pill.STYLES), len(set(flow_pill.STYLE_KEYS)))
+        self.assertEqual(len(flow_pill.STYLES), len(set(flow_pill.STYLE_LABELS)))
+        for key, label in zip(flow_pill.STYLE_KEYS, flow_pill.STYLE_LABELS):
+            with self.subTest(style=key):
+                self.assertEqual(flow_pill.LABEL_TO_KEY[label], key)
+                self.assertEqual(flow_pill.KEY_TO_LABEL[key], label)
+                self.assertIs(flow_pill.style_class(key).key, key)
+        self.assertIn(flow_pill.DEFAULT_STYLE, flow_pill.STYLE_KEYS)
+
+    def test_each_style_draws_inside_the_panel_and_only_moves_on_update(self):
+        for cls in flow_pill.STYLES:
+            for theme in ("light", "dark"):
+                with self.subTest(style=cls.key, theme=theme):
+                    canvas = FakeCanvas()
+                    style = cls(canvas, self.panel, 6, theme)
+                    self.assertTrue(style.items)
+                    created = set(canvas.items)
+                    canvas.moves.clear()
+                    style.apply(levels(self.panel), [i * 1.7 for i in range(6)])
+                    self.assertEqual(set(canvas.items), created,
+                                     "apply() must not create canvas items")
+                    self.assertTrue(canvas.moves)
+                    for item in style.items + style.accents:
+                        pairs = canvas.items[item]["coords"]
+                        xs, ys = pairs[0::2], pairs[1::2]
+                        self.assertGreaterEqual(min(xs), self.panel.x0 - 2)
+                        self.assertLessEqual(max(xs), self.panel.x1 + 2)
+                        self.assertGreaterEqual(min(ys), self.panel.y0 - 2)
+                        self.assertLessEqual(max(ys), self.panel.y1 + 2)
+
+    def test_a_style_that_is_not_shipped_falls_back_to_the_signature_curves(self):
+        for junk in ("", "spectrogram", None, 7):
+            with self.subTest(value=junk):
+                self.assertIs(flow_pill.style_class(junk), flow_pill.OctaveCurves)
+
+    def test_a_theme_that_is_not_shipped_still_leaves_a_colour_to_draw_in(self):
+        for junk in ("", "sepia", None):
+            with self.subTest(value=junk):
+                self.assertEqual(flow_pill.theme_name(junk), "light")
+                style = flow_pill.OctaveCurves(
+                    FakeCanvas(), self.panel, 6, junk)
+                self.assertIn(style.ink, flow_pill.INK_BY_THEME.values())
+        self.assertEqual(flow_pill.theme_name("dark"), "dark")
+
+    def test_a_silent_room_still_leaves_every_style_something_to_draw(self):
+        for cls in flow_pill.STYLES:
+            with self.subTest(style=cls.key):
+                canvas = FakeCanvas()
+                style = cls(canvas, self.panel, 6)
+                style.apply([0.0] * 6, [0.0] * 6)
+                for item in style.items + style.accents:
+                    coords = canvas.items[item]["coords"]
+                    self.assertTrue(coords)
+                    self.assertTrue(all(math.isfinite(v) for v in coords))
+
+
+class PillLayoutTests(unittest.TestCase):
+    def test_the_waveform_never_reaches_the_badge_or_the_rounded_end(self):
+        for width, height in ((190, 26), (240, 32), (400, 60)):
+            with self.subTest(size=(width, height)):
+                panel, (bx, by, br) = flow_pill.pill_layout(width, height)
+                self.assertGreater(panel.x0, bx + br,
+                                   "panel must start clear of the F badge")
+                self.assertLess(panel.x1, width)
+                self.assertGreater(panel.y0, 0)
+                self.assertLess(panel.y1, height)
+                self.assertGreater(panel.amp, 0)
+
+    def test_grid_lines_stay_inside_the_panel(self):
+        panel, _ = flow_pill.pill_layout(190, 26)
+        lines = flow_pill.grid_lines(panel)
+        self.assertTrue(lines)
+        self.assertGreaterEqual(min(lines), panel.x0)
+        self.assertLess(max(lines), panel.x1)
+
+
+class PillArtTests(unittest.TestCase):
+    """The pill the overlay shows is the shipped art, so these read the
+    committed PNGs rather than a stand-in."""
+
+    def test_both_themes_rebuild_at_the_size_the_overlay_asks_for(self):
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                image = flow_pill.build_pill_image(190, 26, theme, ASSETS)
+                self.assertIsNotNone(image, "shipped pill art should load")
+                self.assertEqual(image.size, (190, 26))
+
+    def test_missing_art_reports_back_instead_of_raising(self):
+        self.assertIsNone(
+            flow_pill.build_pill_image(190, 26, "light", ASSETS + "-gone"))
+
+    def test_the_panel_behind_the_waveform_is_solid_and_unpainted(self):
+        """The art's own curves have to be gone: the live waveform draws on
+        this paper, and the key colour must not show through it."""
+        keyed = tuple(int(flow_pill.KEY_COLOR[i:i + 2], 16) for i in (1, 3, 5))
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                image = flow_pill.build_pill_image(190, 26, theme, ASSETS)
+                panel, _ = flow_pill.pill_layout(190, 26)
+                a = np.asarray(image).astype(np.int16)
+                inside = a[panel.y0:panel.y1, panel.x0:panel.x1]
+                self.assertFalse(
+                    np.any(np.all(inside == np.array(keyed), axis=2)),
+                    "the transparency key must not show inside the panel")
+                sat = inside.max(axis=2) - inside.min(axis=2)
+                self.assertLess(int(sat.max()), flow_pill.CURVE_SAT,
+                                "the art's painted waveform should be flattened")
+
+    def test_the_caps_keep_their_shape_when_the_pill_is_stretched(self):
+        """Only the middle is stretched, so a wider pill has to leave the
+        cap columns pixel-identical instead of squashing the whole art."""
+        narrow = flow_pill.build_pill_image(190, 26, "light", ASSETS)
+        wide = flow_pill.build_pill_image(320, 26, "light", ASSETS)
+        cap = int(flow_pill.SPLIT_LEFT * 26 / flow_pill.ART_RATIO)
+        self.assertEqual(
+            narrow.crop((0, 0, cap, 26)).tobytes(),
+            wide.crop((0, 0, cap, 26)).tobytes(),
+        )
+
+    def test_the_key_colour_is_kept_off_the_pill_itself(self):
+        image = flow_pill.build_pill_image(190, 26, "light", ASSETS)
+        a = np.asarray(image)
+        keyed = tuple(int(flow_pill.KEY_COLOR[i:i + 2], 16) for i in (1, 3, 5))
+        transparent = np.all(a == np.array(keyed), axis=2)
+        # the corners fall outside the stadium, the centre never should
+        self.assertTrue(transparent[0, 0])
+        self.assertFalse(transparent[13, 95])
+
+
+class ShippedArtTests(unittest.TestCase):
+    def test_the_pill_art_is_cut_to_the_pill_and_nothing_else(self):
+        """The pills are masked to measured bounds precisely because a
+        detected box is taller than the pill and leaves a band of bare export
+        checkerboard along the bottom. That regression is exactly an alpha
+        channel that stops matching the stadium, so assert the stadium."""
+        for name in ("pill-light.png", "pill-dark.png"):
+            with self.subTest(art=name):
+                art = Image.open(os.path.join(ASSETS, name)).convert("RGBA")
+                alpha = np.asarray(art).astype(np.int16)[:, :, 3]
+                h, w = alpha.shape
+                r = h / 2.0
+                ys = np.arange(h)[:, None]
+                xs = np.arange(w)[None, :]
+                cx = np.clip(xs, r, w - r)
+                dist = np.hypot(xs - cx, ys - (h - 1) / 2.0)
+                self.assertGreater((alpha[dist <= r - 4] > 200).mean(), 0.999)
+                self.assertGreater((alpha[dist >= r + 2] < 40).mean(), 0.999)
+
+    def test_the_waveform_art_keeps_whole_strokes(self):
+        """The old global luminance key bit chunks out of the curves where a
+        stroke desaturated; the chroma key must leave them continuous."""
+        art = Image.open(os.path.join(ASSETS, "waveform.png")).convert("RGBA")
+        alpha = np.asarray(art).astype(np.int16)[:, :, 3]
+        # Every column of the artwork carries at least one stroke. The
+        # threshold sits below half alpha so the two anti-aliased columns the
+        # crop ends on still count as covered.
+        covered = (alpha > 64).sum(axis=0)
+        self.assertEqual(int((covered == 0).sum()), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

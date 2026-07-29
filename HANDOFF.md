@@ -2,18 +2,23 @@
 
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
 Hold or tap a hotkey, speak, and the text is inserted into the captured target
-window. No audio leaves the machine. The app uses three production modules:
+window. No audio leaves the machine. The app uses four production modules:
 `flow.py` for capture/delivery, `flow_features.py` for durable data and text
-features, and `flow_hub.py` for the standard-library Tk UI.
+features, `flow_pill.py` for the floating pill's art and waveform styles, and
+`flow_hub.py` for the standard-library Tk UI.
 
-Status: candidate branch `fix/waveform-text-transition` is ready for fresh merge
-approval. It makes waveform and rendered text mutually exclusive pill phases,
-uses a generation-bound timeout so stale phrases cannot hide newer text, and
-restores the waveform from a flat baseline. Appearance now previews the real
-Desktop/Hub and tray icon assets. All 122 tests passed in 83.810s, including 20
-native Tk tests; all eight Python/test/benchmark files compile; browser review
-confirmed both visual states and clean consoles. PID 23372 is still the previous
-merged `main` build until approval, merge, and a controlled IPC restart.
+Status: candidate branch `claude/pill-waveform-styles-fjqotu` is ready for merge
+approval. The floating pill is now the shipped brand art rebuilt at bar size
+instead of a drawn stand-in, six waveform styles ship behind a new Appearance
+setting, and `assets/build_assets.py` no longer leaves export checkerboard in
+`pill-light.png` / `pill-dark.png` or bites chunks out of `waveform.png`. 143
+tests pass, including 23 native Tk Hub tests and 14 new `test_flow_pill.py`
+tests; all nine Python/test/benchmark files compile. Verified on Linux under
+Xvfb by photographing the real `Overlay` and the real Hub Appearance page in
+both themes across all six styles; **still needs a Windows run** — layered-window
+transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
+off Windows, and two Hub tests fail there for environment reasons only (Linux
+font metrics, and the Win32 edit-control snapshot).
 
 Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.png`,
 `flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added
@@ -131,7 +136,8 @@ VAD-auto-stop can't both transcribe the same recording.
 | Hold / tap / continuous / pause logic | `on_key_down/up`, `toggle_continuous`, `toggle_pause` |
 | Focus/typing guards and delivery | `protect_delivery`, `deliver_text` |
 | Clipboard Shield, scoped undo/redo | `inject`, `undo_last_insertion`, `redo_last_insertion` |
-| Waveform overlay (6 octave curves) | `Overlay` |
+| Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
+| Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
 | Autostart + single instance + desktop/tray icons | `set_autostart`, `ipc_server/send`, `make_icon` |
 | Settings persistence | `load_settings`, `save_settings`, `settings.json` |
@@ -143,7 +149,8 @@ VAD-auto-stop can't both transcribe the same recording.
 Defaults live in the config block at the top of `flow.py`. `settings.json`
 (written by the Hub settings pages) overrides them through `load_settings()`.
 `TWEAKABLE` covers the six shortcuts, engine/injection, cleanup/profile,
-microphone and cues, audio/history retention, correction approval mode, theme, and startup Hub behavior.
+microphone and cues, audio/history retention, correction approval mode, theme,
+pill waveform style, and startup Hub behavior.
 The Hub marks changes that need a restart; use-time values apply immediately.
 
 ---
@@ -158,22 +165,69 @@ INK       #26231d   PAPER    #f8f5ee   HAIRLINE #e3dccb
 VERMILION #c8371e   AMBER    #e8912a   TEAL     #1f7f93
 ```
 
-**Waveform**: a 190×26 paper-white pill with graph-paper hairlines and six thin
-ink curves. Each curve is one octave of your voice (80 Hz–5 k Hz, `SPEC_BANDS`),
-so speaking lights up the whole "chord" — bass swells the slow vermilion wave,
-sibilants ripple the fast teal ones. Quiet high octaves are boosted with a sqrt
-so all six stay visible. Drawn once at init; the animation only calls
-`canvas.coords()` on existing items (rebuilding every frame is what made an
-earlier version choppy). ~33 fps via `after(30, ...)`. The pill fades out after
-`IDLE_FADE` seconds and never steals keyboard focus (WS_EX_NOACTIVATE).
+**The pill** is a 190×26 bar built from the shipped brand art, not a redraw of
+it. `flow_pill.build_pill_image()` rebuilds `assets/pill-light.png` /
+`pill-dark.png` at bar size in three parts — the left cap with the F badge and
+the right cap keep the art's own proportions, and the flat middle between them
+is stretched from one clean column — so the caps stay circular and the bezel an
+even thickness at any width. The art's *painted* waveform is flattened away
+first, row by row, leaving the artwork's own paper and grid for the live
+waveform to draw on. Alpha is 1-bit by the time it reaches the screen (a
+layered window keyed on one colour), so the pill is composited onto the key
+with a hard cut rather than blended into a magenta fringe. Missing art or a
+missing Pillow falls back to `Overlay._draw_vector_pill()`.
+
+Recording state lives on a ring around the F badge: the art owns the badge, so
+recolouring a ring keeps the brand mark and still reads at a glance. It
+replaced the drawn microphone glyph, which had nowhere to sit once the art
+arrived.
+
+**Waveform styles**: six, in `flow_pill.STYLES`, chosen in Appearance and saved
+as `WAVE_STYLE`. All six read the same six octave bands (80 Hz–5 kHz,
+`SPEC_BANDS`); they differ only in how they draw them.
+
+| Style | Reads as |
+|---|---|
+| `curves` (default) | Six thin ink curves, one per octave — Flow State's signature |
+| `bars` | Classic level equaliser, coloured left to right as a spectrum |
+| `trace` | One ink line for the whole voice; the calmest |
+| `ribbon` | Filled band swelling around the centre line |
+| `dots` | Plotted point pairs mirrored about the centre |
+| `pulse` | One breathing capsule, no travelling motion at all |
+
+Each style creates its canvas items once in `build()` and only moves
+coordinates in `apply()` — rebuilding items every frame is what made an earlier
+version choppy. ~33 fps via `after(30, ...)`. Styles that draw in a single
+colour flip ink with the theme, or they vanish into the dark panel. Quiet high
+octaves are boosted with a sqrt so the whole chord stays visible. The pill
+fades out after `IDLE_FADE` seconds and never steals keyboard focus
+(WS_EX_NOACTIVATE).
+
+Saving Appearance restyles the *live* pill through the overlay's own event
+queue (`("appearance", {...})`), so style and theme apply without a restart.
 
 **Brand art** (`assets/`): the shipped source art lives in `assets/` as the
 committed brand source of truth — the diamond-topped chrome **F** wordmark, the
 desktop app icon (graph-paper waveform on a dark rounded square), the tray
 crystal, the light/dark pills, and the standalone waveform. Each was exported as
 a JPEG with a baked-in transparency checkerboard; `assets/build_assets.py` keys
-that out to real alpha (colour-key for isolated subjects, shape mask for the
-framed icon/pills) and writes the clean transparent PNGs alongside the sources.
+that out to real alpha and writes the clean transparent PNGs alongside the
+sources. Three routes, because one does not fit all of them:
+
+- **Luminance key** (tray crystal, F wordmark): drop the border-connected
+  checker, which is low-saturation at two gray shades.
+- **Chroma key** (waveform): its curves are the only saturated thing in frame,
+  while the checker, the loops the curves enclose, and the soft white glow
+  smeared over the checker are all gray. A luminance key used to bite chunks
+  out of the strokes wherever one desaturated.
+- **Shape mask** (desktop icon, both pills): their bodies share the checker's
+  colour, so no key can find them. The pills are masked to *measured* outer
+  bounds (`PILL_BOUNDS`) rather than a detected box — their drop shadow reads
+  as subject, so a detected box runs taller than the pill and leaves a band of
+  bare checkerboard along the bottom, which is exactly what shipped before.
+  The dark pill is worse still: its checkerboard is vignetted and its two
+  shades differ by about four luminance levels, below the noise floor of any
+  keying or periodicity fit.
 
 **Icons**: `models/flow.ico` (desktop/Hub) and `models/flow-tray.ico` (tray) are
 built at startup from `assets/flow-icon.png` and `assets/flow-tray.png` by
@@ -186,11 +240,12 @@ icons as a fallback. The `.ico` files stay generated (gitignored) under
 (`flow_hub.Hub`), loaded from the pre-sized `assets/flow-wordmark-72.png`
 (Tk's `PhotoImage` cannot scale). Absent art falls back to the text titles.
 
-**Overlay pill** (`Overlay`): still the live, voice-reactive vector pill — six
-octave curves animated per frame, not a static image. The `assets/pill-*.png`
-and `assets/waveform.png` art is committed for brand use but intentionally does
-not replace the reactive overlay (a 190×26 static bitmap would drop the live
-waveform, the app's signature; see build notes).
+**Overlay pill** (`Overlay` + `flow_pill`): the pill *body* is now the shipped
+`assets/pill-*.png` art, rebuilt at bar size; the waveform on top of it is
+still live and voice-reactive, animated per frame. The art is never used as a
+flat 190×26 bitmap — squashing a 2.7:1 stadium into a 7:1 bar, or letting its
+painted curves sit under the live ones, is what kept it out of the overlay
+before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
 ---
 
@@ -271,8 +326,11 @@ Future ideas require a new decision rather than silent implementation:
 Committed:
 - `flow.py` — capture, engines, overlay, delivery, tray, and runtime wiring.
 - `flow_features.py` — text transforms and durable History/Recovery/Delivery stores.
+- `flow_pill.py` — the floating pill's brand art and its six waveform styles,
+  shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
-- `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py` — 97 tests.
+- `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
+  `test_flow_pill.py` — 143 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.

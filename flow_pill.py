@@ -1,0 +1,510 @@
+"""The floating pill's looks: the brand pill art, and the waveform styles
+drawn inside it.
+
+Two callers share this module. `flow.py` builds the live overlay from it, and
+`flow_hub.py` builds the Appearance preview from the same code, so what the
+Hub shows is what the overlay draws rather than a mock-up of it.
+
+The pill itself is the shipped art (`assets/pill-light.png` /
+`pill-dark.png`), not a redraw of it. The art is a wide stadium - about 2.7:1
+- while the overlay is a slim 7:1 bar, so it is rebuilt at the size the
+overlay needs in three parts: the left cap with the F badge and the right cap
+keep the art's own proportions, and the flat middle between them is stretched
+from a single clean column. That keeps the caps circular and the bezel an
+even thickness at any width.
+
+The art's painted waveform is flattened away first (`_flatten_panel`), row by
+row, so the panel behind the live curves is the artwork's own paper and grid
+with nothing painted on it. Without that, stretching the middle would smear a
+frozen curve across the panel and the live waveform would draw on top of a
+second, static one.
+
+Alpha is 1-bit by the time it reaches the screen: the overlay is a layered Tk
+window keyed on a single colour, so the pill is composited onto that key here
+and every partially transparent pixel has to fall to one side. Blending them
+instead would ring the pill in half-key-coloured pixels.
+"""
+import math
+import os
+
+# ---------------------------------------------------------------- geometry
+
+# Every landmark below is a fraction of the pill art's own size, measured
+# once from assets/pill-light.png and checked against pill-dark.png (the two
+# are the same drawing in two colourways). Fractions rather than pixels so a
+# re-export at a different resolution still lands in the right place.
+PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
+BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
+SPLIT_LEFT = 0.325                         # left slice ends here (past the badge)
+SPLIT_RIGHT = 0.802                        # right slice starts here
+CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
+CURVE_SAT = 30                             # above this chroma, a pixel is painted art
+
+# The live waveform keeps clear of the badge and of the panel's rounded right
+# end, both of which live inside the unstretched cap slices.
+WAVE_PAD = 0.06                            # of pill height, at each end
+
+KEY_COLOR = "#ff00ff"
+ALPHA_CUT = 128
+
+# The shipped art's height / width. A slice `f` of the art's width is
+# `f / ART_RATIO` of the pill's height once the pill is rebuilt, because the
+# cap slices keep the art's own proportions at any overlay width.
+ART_RATIO = 337 / 922
+
+
+class Panel:
+    """Where the waveform may draw, in overlay pixels."""
+
+    __slots__ = ("x0", "y0", "x1", "y1", "mid", "amp")
+
+    def __init__(self, x0, y0, x1, y1):
+        self.x0, self.y0, self.x1, self.y1 = x0, y0, x1, y1
+        self.mid = (y0 + y1) / 2.0
+        self.amp = max(1.0, (y1 - y0) / 2.0 - 1.0)
+
+    @property
+    def width(self):
+        return self.x1 - self.x0
+
+
+def pill_layout(width, height):
+    """Panel rectangle and badge circle (centre x, centre y, radius) for a
+    pill of this size.
+
+    Derived from the art's fractions and the same three-slice split
+    `build_pill_image` uses, so the waveform lands inside the paper the
+    image actually draws rather than over a cap."""
+    left = SPLIT_LEFT * height / ART_RATIO
+    right = (1.0 - SPLIT_RIGHT) * height / ART_RATIO
+    pad = WAVE_PAD * height
+    panel = Panel(
+        round(left + pad),
+        round(PANEL_BOX[1] * height + 1),
+        round(width - right),
+        round(PANEL_BOX[3] * height - 1),
+    )
+    bx, by, br = BADGE
+    badge = (bx * height / ART_RATIO, by * height, br * height)
+    return panel, badge
+
+
+# ---------------------------------------------------------------- pill art
+
+_IMAGE_CACHE = {}
+
+
+def theme_name(value):
+    """Normalise a saved theme. Anything that is not the night paper is the
+    day paper, so a hand-edited settings.json cannot leave the pill without
+    a colour to draw in."""
+    return "dark" if value == "dark" else "light"
+
+
+def art_path(theme, assets_dir):
+    name = "pill-dark.png" if theme_name(theme) == "dark" else "pill-light.png"
+    return os.path.join(assets_dir, name)
+
+
+def _flatten_panel(rgb, sat, size):
+    """Erase the art's painted waveform, keeping its paper and grid.
+
+    Each panel row is replaced by the median of that row's unpainted pixels,
+    so the paper's vertical shading and its horizontal rules survive while
+    the curves, and the vertical rules they cross, do not."""
+    import numpy as np
+
+    w, h = size
+    x0, y0, x1, y1 = (PANEL_BOX[0] * w, PANEL_BOX[1] * h,
+                      PANEL_BOX[2] * w, PANEL_BOX[3] * h)
+    radius = (y1 - y0) / 2.0
+    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+
+    ys = np.arange(h)[:, None]
+    xs = np.arange(w)[None, :]
+    # inside the panel stadium
+    cx = np.clip(xs, x0 + radius, x1 - radius)
+    cy = np.full_like(ys, (y0 + y1) / 2.0, dtype=float)
+    inside = ((np.hypot(xs - cx, ys - cy) <= radius)
+              & (ys >= y0) & (ys <= y1) & (xs >= x0) & (xs <= x1))
+    # ...but never the badge, which is artwork rather than paper
+    inside &= np.hypot(xs - bx, ys - by) > br + 2
+
+    # A row's paper colour, taken from the flat stretch between the badge and
+    # the panel's rounded right end.
+    lo, hi = int(SPLIT_LEFT * w), int(SPLIT_RIGHT * w)
+    strip = rgb[:, lo:hi]
+    unpainted = sat[:, lo:hi] <= CURVE_SAT
+    counts = unpainted.sum(axis=1)
+    med = np.zeros((h, 3), dtype=np.float64)
+    for y in range(h):
+        pick = strip[y][unpainted[y]] if counts[y] > 8 else strip[y]
+        med[y] = np.median(pick, axis=0)
+    out = rgb.copy()
+    out[inside] = med[:, None, :].repeat(w, axis=1)[inside]
+    return out
+
+
+def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
+    """The pill at overlay size, already composited onto the transparency key.
+
+    Returns None when the art or Pillow is unavailable, which is the caller's
+    cue to fall back to the drawn pill."""
+    cache_key = (width, height, theme, assets_dir, key)
+    if cache_key in _IMAGE_CACHE:
+        return _IMAGE_CACHE[cache_key]
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return None
+    path = art_path(theme, assets_dir)
+    if not os.path.exists(path):
+        return None
+    try:
+        art = Image.open(path).convert("RGBA")
+        aw, ah = art.size
+        a = np.asarray(art).astype(np.int16)
+        rgb, alpha = a[:, :, :3], a[:, :, 3]
+        sat = rgb.max(axis=2) - rgb.min(axis=2)
+        clean = _flatten_panel(rgb, sat, (aw, ah))
+        flat = Image.fromarray(
+            np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
+
+        scale = height / ah
+        lo, hi = int(SPLIT_LEFT * aw), int(SPLIT_RIGHT * aw)
+        left_w = max(1, round(lo * scale))
+        right_w = max(1, round((aw - hi) * scale))
+        mid_w = width - left_w - right_w
+        if mid_w < 1:                      # too narrow to slice: plain squash
+            out = flat.resize((width, height), Image.LANCZOS)
+        else:
+            out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            out.paste(flat.crop((0, 0, lo, ah)).resize(
+                (left_w, height), Image.LANCZOS), (0, 0))
+            col = int(CLEAN_COLUMN * aw)
+            out.paste(flat.crop((col, 0, col + 1, ah)).resize(
+                (mid_w, height), Image.LANCZOS), (left_w, 0))
+            out.paste(flat.crop((hi, 0, aw, ah)).resize(
+                (right_w, height), Image.LANCZOS), (left_w + mid_w, 0))
+        image = _key_out(out, key)
+    except (OSError, ValueError):
+        return None
+    _IMAGE_CACHE[cache_key] = image
+    return image
+
+
+def _key_out(rgba, key):
+    """Composite onto the transparency key with a 1-bit cut (see module doc)."""
+    import numpy as np
+    from PIL import Image
+
+    keyed = tuple(int(key[i:i + 2], 16) for i in (1, 3, 5))
+    a = np.asarray(rgba).astype(np.int16)
+    rgb, alpha = a[:, :, :3].copy(), a[:, :, 3]
+    solid = alpha >= ALPHA_CUT
+    rgb[~solid] = keyed
+    # An art pixel that happens to land on the key colour would punch a hole
+    # in the pill, so nudge it off by one level.
+    collide = solid & np.all(rgb == np.array(keyed), axis=2)
+    rgb[collide] = [keyed[0], keyed[1], max(0, keyed[2] - 1)]
+    return Image.fromarray(rgb.astype(np.uint8), "RGB")
+
+
+# ---------------------------------------------------------- waveform styles
+
+# Warm ink on paper, warm chalk on charcoal: a style that draws in one colour
+# needs to flip with the pill art or it disappears into the dark panel.
+INK_BY_THEME = {"light": "#26231d", "dark": "#efe9dc"}
+ACCENT_BY_THEME = {"light": "#4a4a73", "dark": "#aaa7d4"}
+OCTAVE_COLORS = ["#4a4a73", "#e8912a", "#1f7f93",
+                 "#d9a53f", "#a32c14", "#4d9fb0"]
+# The paper's own rules, redrawn over the rebuilt panel: the vertical ones do
+# not survive `_flatten_panel` (a rule is a minority of its row, so the median
+# drops it), and stretching one column could not have carried them anyway.
+GRID = {"light": "#e3dccb", "dark": "#3b4046"}
+PAPER = {"light": "#f4f1e6", "dark": "#2b2f34"}
+TEXT = {"light": "#6f685c", "dark": "#b9b3a6"}
+
+
+def grid_lines(panel, step=11):
+    """Vertical hairline positions across the panel, in overlay pixels."""
+    start = int(panel.x0) + step // 2
+    return list(range(start, int(panel.x1), step))
+
+
+class WaveStyle:
+    """One way of drawing the voice inside the pill.
+
+    `build` creates every canvas item once; `apply` only moves coordinates,
+    because rebuilding items each frame is what made an earlier overlay
+    choppy. `items` and `accents` are what the overlay shows and hides when
+    rendered text takes the pill over."""
+
+    key = ""
+    label = ""
+
+    def __init__(self, canvas, panel, bands, theme="light"):
+        self.canvas = canvas
+        self.panel = panel
+        self.bands = bands
+        self.theme = theme_name(theme)
+        self.ink = INK_BY_THEME[self.theme]
+        self.accent = ACCENT_BY_THEME[self.theme]
+        self.items = []
+        self.accents = []
+        self.build()
+
+    # -- helpers shared by the styles
+
+    def samples(self, step=4):
+        xs = list(range(int(self.panel.x0), int(self.panel.x1) + 1, step))
+        return xs or [int(self.panel.x0)]
+
+    def wave(self, amps, phases, n, cycles, count):
+        """The summed octave chord at sample `n`, as an offset from centre."""
+        total = 0.0
+        for i in range(self.bands):
+            k = 2 * math.pi * cycles[i] / max(1, count)
+            total += amps[i] * math.sin(k * n + phases[i])
+        return total
+
+    def build(self):
+        raise NotImplementedError
+
+    def apply(self, amps, phases):
+        raise NotImplementedError
+
+
+class OctaveCurves(WaveStyle):
+    """Six thin ink curves, one per octave of your voice, drawn like a
+    precision instrument chart. Flow State's own signature."""
+
+    key = "curves"
+    label = "Octave curves"
+    WIDTHS = [1.7, 1.3, 1.3, 1.1, 1.0, 1.0]
+    CYCLES = [1.3, 2.1, 3.2, 4.4, 5.7, 7.2]   # higher octave = more waves
+
+    def build(self):
+        p = self.panel
+        self.xs = self.samples()
+        flat = []
+        for x in self.xs:
+            flat += [x, p.mid]
+        self.curves = [None] * self.bands
+        self.tips = [None] * self.bands
+        for i in reversed(range(self.bands)):   # low octaves drawn on top
+            self.curves[i] = self.canvas.create_line(
+                *flat, fill=OCTAVE_COLORS[i % len(OCTAVE_COLORS)],
+                width=self.WIDTHS[i % len(self.WIDTHS)], smooth=True,
+            )
+            tx = self.xs[-1]
+            self.tips[i] = self.canvas.create_rectangle(
+                tx - 1, p.mid - 1, tx + 2, p.mid + 2,
+                fill=OCTAVE_COLORS[i % len(OCTAVE_COLORS)], outline="",
+            )
+        self.items = list(self.curves)
+        self.accents = list(self.tips)
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        count = len(self.xs)
+        for i in range(self.bands):
+            a = amps[i]
+            k = 2 * math.pi * self.CYCLES[i % len(self.CYCLES)] / max(1, count)
+            ph = phases[i]
+            coords = []
+            for n, x in enumerate(self.xs):
+                coords.append(x)
+                coords.append(p.mid + a * math.sin(k * n + ph))
+            c.coords(self.curves[i], *coords)
+            ty, tx = coords[-1], self.xs[-1]
+            c.coords(self.tips[i], tx - 1, ty - 1.5, tx + 2, ty + 1.5)
+
+
+class Bars(WaveStyle):
+    """The classic level equaliser: a column per slice of the spectrum,
+    growing from the centre line."""
+
+    key = "bars"
+    label = "Bars"
+    COUNT = 15
+
+    def build(self):
+        p = self.panel
+        gap = max(1.0, p.width / (self.COUNT * 4.0))
+        self.bar_w = max(1.0, (p.width - gap * (self.COUNT - 1)) / self.COUNT)
+        self.step = self.bar_w + gap
+        for n in range(self.COUNT):
+            x = p.x0 + n * self.step
+            # Bars are coloured by the octave they report, not by their index,
+            # so the palette reads left to right as a spectrum rather than
+            # cycling through six hues twice.
+            band = int(round(self._band_pos(n)))
+            self.items.append(self.canvas.create_rectangle(
+                x, p.mid - 1, x + self.bar_w, p.mid + 1,
+                fill=OCTAVE_COLORS[band % len(OCTAVE_COLORS)], outline="",
+            ))
+
+    def _band_pos(self, n):
+        return n * (self.bands - 1) / max(1, self.COUNT - 1)
+
+    def _band_level(self, amps, n):
+        """Read the six bands as a continuous curve so 15 bars stay smooth."""
+        pos = self._band_pos(n)
+        i = min(self.bands - 2, int(pos))
+        t = pos - i
+        return amps[i] * (1 - t) + amps[i + 1] * t
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        for n, item in enumerate(self.items):
+            level = self._band_level(amps, n)
+            shimmer = 0.12 * math.sin(phases[n % self.bands] + n * 0.6)
+            half = max(0.6, level * (1.0 + shimmer))
+            x = p.x0 + n * self.step
+            c.coords(item, x, p.mid - half, x + self.bar_w, p.mid + half)
+
+
+class Trace(WaveStyle):
+    """One ink line for the whole voice - the calmest of the styles, and the
+    closest to an oscilloscope."""
+
+    key = "trace"
+    label = "Single trace"
+    CYCLES = OctaveCurves.CYCLES
+
+    def build(self):
+        p = self.panel
+        self.xs = self.samples(3)
+        flat = []
+        for x in self.xs:
+            flat += [x, p.mid]
+        self.items.append(self.canvas.create_line(
+            *flat, fill=self.ink, width=1.6, smooth=True))
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        count = len(self.xs)
+        coords = []
+        for n, x in enumerate(self.xs):
+            coords.append(x)
+            coords.append(p.mid + self.wave(amps, phases, n,
+                                            self.CYCLES, count) * 0.42)
+        c.coords(self.items[0], *coords)
+
+
+class Ribbon(WaveStyle):
+    """A filled band that swells around the centre line - the fluid look most
+    voice UIs settle on."""
+
+    key = "ribbon"
+    label = "Ribbon"
+    CYCLES = OctaveCurves.CYCLES
+
+    def build(self):
+        p = self.panel
+        self.xs = self.samples(3)
+        flat = []
+        for x in self.xs:
+            flat += [x, p.mid]
+        for x in reversed(self.xs):
+            flat += [x, p.mid]
+        self.items.append(self.canvas.create_polygon(
+            *flat, fill=self.accent, outline="", smooth=True))
+        self.accents.append(self.canvas.create_line(
+            *[c for x in self.xs for c in (x, p.mid)],
+            fill=self.ink, width=1.0, smooth=True))
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        count = len(self.xs)
+        top, bottom, centre = [], [], []
+        for n, x in enumerate(self.xs):
+            env = abs(self.wave(amps, phases, n, self.CYCLES, count)) * 0.5
+            env = max(0.7, env)
+            top += [x, p.mid - env]
+            centre += [x, p.mid]
+            bottom = [x, p.mid + env] + bottom
+        c.coords(self.items[0], *(top + bottom))
+        c.coords(self.accents[0], *centre)
+
+
+class Dots(WaveStyle):
+    """The same chord as the curves, plotted instead of drawn: a pair of dots
+    per sample, mirrored about the centre. Reads as a waveform without a
+    continuous line sweeping in the corner of the eye."""
+
+    key = "dots"
+    label = "Dots"
+    CYCLES = OctaveCurves.CYCLES
+
+    def build(self):
+        p = self.panel
+        self.xs = self.samples(8)
+        # One colour, not one per dot: cycling the palette across every
+        # sample turns a waveform into confetti at this size.
+        for _ in self.xs:
+            for store in (self.items, self.accents):
+                store.append(self.canvas.create_oval(
+                    0, p.mid, 0, p.mid, fill=self.accent, outline=""))
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        count = len(self.xs)
+        for n, x in enumerate(self.xs):
+            env = abs(self.wave(amps, phases, n, self.CYCLES, count)) * 0.42
+            env = max(0.5, env)
+            r = 0.9 + 0.7 * min(1.0, env / p.amp)
+            c.coords(self.items[n], x - r, p.mid - env - r,
+                     x + r, p.mid - env + r)
+            c.coords(self.accents[n], x - r, p.mid + env - r,
+                     x + r, p.mid + env + r)
+
+
+class Pulse(WaveStyle):
+    """One capsule breathing with your voice. No travelling motion at all,
+    for when a moving waveform in the corner of the eye is too much."""
+
+    key = "pulse"
+    label = "Pulse"
+
+    def build(self):
+        p = self.panel
+        cx = (p.x0 + p.x1) / 2.0
+        self.cx = cx
+        self.items.append(self.canvas.create_oval(
+            cx - 6, p.mid - 3, cx + 6, p.mid + 3,
+            fill=self.accent, outline=""))
+        self.accents.append(self.canvas.create_oval(
+            cx - 10, p.mid - 5, cx + 10, p.mid + 5,
+            fill="", outline=OCTAVE_COLORS[2], width=1.0))
+
+    def apply(self, amps, phases):
+        p, c = self.panel, self.canvas
+        level = min(1.0, (sum(amps) / max(1, len(amps))) / p.amp)
+        half_h = max(0.8, level * p.amp)
+        half_w = max(3.0, min(p.width / 2.0, half_h * 3.4))
+        c.coords(self.items[0], self.cx - half_w, p.mid - half_h,
+                 self.cx + half_w, p.mid + half_h)
+        ring = 1.0 + 0.55 * (1.0 - level)
+        c.coords(self.accents[0], self.cx - half_w * ring,
+                 p.mid - half_h * ring - 1.0,
+                 self.cx + half_w * ring, p.mid + half_h * ring + 1.0)
+
+
+STYLES = (OctaveCurves, Bars, Trace, Ribbon, Dots, Pulse)
+STYLE_KEYS = tuple(s.key for s in STYLES)
+STYLE_LABELS = tuple(s.label for s in STYLES)
+LABEL_TO_KEY = {s.label: s.key for s in STYLES}
+KEY_TO_LABEL = {s.key: s.label for s in STYLES}
+DEFAULT_STYLE = OctaveCurves.key
+
+
+def style_class(key):
+    """The style for `key`, falling back to the default for anything else so
+    a hand-edited settings.json can never leave the pill without a waveform."""
+    for cls in STYLES:
+        if cls.key == key:
+            return cls
+    return OctaveCurves

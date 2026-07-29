@@ -5,12 +5,27 @@ The -FS source art was exported as JPEG, so the "transparent" areas are a
 flat gray checkerboard rather than a real alpha channel. This script removes
 that checkerboard two ways:
 
-* Isolated subjects on a checker field (tray crystal, F wordmark, waveform)
-  are colour-keyed: the checker is low-saturation and sits at two gray
-  luminances, so we flood the border-connected checker to alpha 0.
+* Isolated gray-bodied subjects on a checker field (the tray crystal, the F
+  wordmark) are colour-keyed by luminance: the checker is low-saturation and
+  sits at two gray shades, so the border-connected checker drops to alpha 0.
+* The waveform is keyed by chroma instead. Its curves are the only saturated
+  thing in the frame, while the checker, the loops the curves enclose, and
+  the soft white glow smeared over the checker are all gray - so one
+  saturation ramp separates art from background where a luminance key cannot,
+  and the strokes keep the desaturated pixels a global luminance key used to
+  bite out of them.
 * Framed subjects whose body shares the checker's colour (the rounded-square
   desktop icon, the stadium pills) can't be colour-keyed - the body reads as
   checker. Those are masked by shape instead, keeping every original pixel.
+
+The two pills additionally get measured bounds (`PILL_BOUNDS`) rather than a
+detected bounding box. Their soft drop shadow falls outside the stadium and
+reads as subject, so a detected box is taller than the pill and leaves a band
+of bare checkerboard along the bottom of the mask. The dark pill is worse:
+its checkerboard is vignetted and its two shades differ by about four
+luminance levels, which is below the noise floor of any keying or
+periodicity fit. Both pills are exact stadiums, so masking to measured outer
+bounds is precise where detection is not.
 
 Run from the repo root:  python assets/build_assets.py
 Outputs: assets/*.png (committed) and, when --icons is passed or the app calls
@@ -20,17 +35,27 @@ import os
 from collections import deque
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+
+# Outer stadium of each pill, measured in its source JPEG (left, top, right,
+# bottom). See the module docstring for why these are measured, not detected.
+PILL_BOUNDS = {
+    "pill-light.jpg": (82, 331, 1004, 668),
+    "pill-dark.jpg": (84, 331, 1002, 658),
+}
+
+# Saturation ramp for the chroma key: fully background below, fully art above.
+CHROMA_LO, CHROMA_HI = 16.0, 44.0
 
 
 def _load_rgb(name):
     return np.asarray(Image.open(os.path.join(HERE, name)).convert("RGB")).astype(np.int16)
 
 
-def _checker_mask(a, tol=28):
+def _checker_mask(a, tol=28, max_sat=24):
     """Boolean mask of checker-like pixels: gray, at one of two corner shades."""
     h, w, _ = a.shape
     corners = np.concatenate([
@@ -45,7 +70,7 @@ def _checker_mask(a, tol=28):
     tol = max(9, min(tol, (hi - lo) * 0.75))
     lum = a.mean(axis=2)
     sat = a.max(axis=2) - a.min(axis=2)
-    return (sat <= 24) & (lum >= lo - tol) & (lum <= hi + tol)
+    return (sat <= max_sat) & (lum >= lo - tol) & (lum <= hi + tol)
 
 
 def _border_component(mask):
@@ -78,12 +103,24 @@ def _to_rgba(a, alpha):
     return Image.fromarray(np.dstack([a.astype(np.uint8), alpha.astype(np.uint8)]), "RGBA")
 
 
-def key_color(name, tol=28, glob=False):
-    """Colour-key the checker (border-connected, or global for closed shapes)."""
+def key_color(name, tol=28, max_sat=24):
+    """Colour-key the border-connected checker away from a gray-bodied subject."""
     a = _load_rgb(name)
-    checker = _checker_mask(a, tol)
-    bg = checker if glob else _border_component(checker)
+    bg = _border_component(_checker_mask(a, tol, max_sat))
     img = _to_rgba(a, np.where(bg, 0, 255))
+    return img.crop(img.getbbox())
+
+
+def key_chroma(name, lo=CHROMA_LO, hi=CHROMA_HI):
+    """Key a saturated subject off a gray field, ramping alpha with chroma.
+
+    Anti-aliased stroke edges blend toward the gray behind them, so their
+    partial saturation becomes partial alpha and the curves keep soft
+    edges instead of a hard, checker-tinted fringe."""
+    a = _load_rgb(name)
+    sat = (a.max(axis=2) - a.min(axis=2)).astype(np.float32)
+    alpha = np.clip((sat - lo) / (hi - lo), 0.0, 1.0) * 255.0
+    img = _to_rgba(a, alpha)
     return img.crop(img.getbbox())
 
 
@@ -97,6 +134,22 @@ def _content_bbox(a, tol=28):
     return int(x0), int(y0), int(x1) + 1, int(y1) + 1
 
 
+def _shape_alpha(size, kind, inset_px=0, feather=0.0):
+    """Supersampled stadium / rounded-rect alpha for a crop of `size`."""
+    w, h = size
+    ss = 4  # supersample the mask for smooth edges
+    m = inset_px * ss
+    mask = Image.new("L", (w * ss, h * ss), 0)
+    d = ImageDraw.Draw(mask)
+    box = (m, m, w * ss - 1 - m, h * ss - 1 - m)
+    r = (h * ss) // 2 if kind == "stadium" else int(min(w, h) * ss * 0.22)
+    d.rounded_rectangle(box, radius=r, fill=255)
+    mask = mask.resize((w, h), Image.LANCZOS)
+    if feather:
+        mask = mask.filter(ImageFilter.GaussianBlur(feather))
+    return mask
+
+
 def mask_shape(name, kind, tol=28, inset=0.015):
     """Crop to the framed subject and apply a stadium/rounded-rect alpha mask.
     `inset` pulls the mask slightly inside the crop so no shadow/checker halo
@@ -104,17 +157,22 @@ def mask_shape(name, kind, tol=28, inset=0.015):
     a = _load_rgb(name)
     x0, y0, x1, y1 = _content_bbox(a, tol)
     crop = Image.fromarray(a[y0:y1, x0:x1].astype(np.uint8), "RGB").convert("RGBA")
-    w, h = crop.size
-    ss = 4  # supersample the mask for smooth edges
-    m = int(round(min(w, h) * inset)) * ss
-    mask = Image.new("L", (w * ss, h * ss), 0)
-    d = ImageDraw.Draw(mask)
-    box = (m, m, w * ss - 1 - m, h * ss - 1 - m)
-    r = (h * ss) // 2 if kind == "stadium" else int(min(w, h) * ss * 0.22)
-    d.rounded_rectangle(box, radius=r, fill=255)
-    mask = mask.resize((w, h), Image.LANCZOS)
-    crop.putalpha(mask)
+    crop.putalpha(_shape_alpha(crop.size, kind,
+                               int(round(min(crop.size) * inset))))
     return crop.crop(crop.getbbox())
+
+
+def mask_pill(name, inset=2, feather=0.8):
+    """Cut a pill out of its source at its measured outer stadium.
+
+    `inset` pulls the mask that far inside the measured edge so the
+    checkerboard immediately outside the rim cannot survive as a halo, and
+    `feather` softens the cut so the stadium does not read as a stair-step."""
+    a = _load_rgb(name)
+    x0, y0, x1, y1 = PILL_BOUNDS[name]
+    crop = Image.fromarray(a[y0:y1, x0:x1].astype(np.uint8), "RGB").convert("RGBA")
+    crop.putalpha(_shape_alpha(crop.size, "stadium", inset, feather))
+    return crop
 
 
 def _square(img, pad=0.06):
@@ -131,9 +189,9 @@ def build_pngs():
     out["flow-icon.png"] = _square(mask_shape("desktop-icon.jpg", "roundrect", inset=0.03), 0.04)
     out["flow-tray.png"] = _square(key_color("tray-icon.jpg"), 0.08)
     out["flow-wordmark.png"] = key_color("hub-header.jpg")
-    out["waveform.png"] = key_color("waveform.jpg", glob=True)
-    out["pill-light.png"] = mask_shape("pill-light.jpg", "stadium", inset=0.02)
-    out["pill-dark.png"] = mask_shape("pill-dark.jpg", "stadium", inset=0.02)
+    out["waveform.png"] = key_chroma("waveform.jpg")
+    out["pill-light.png"] = mask_pill("pill-light.jpg")
+    out["pill-dark.png"] = mask_pill("pill-dark.jpg")
     for fname, img in out.items():
         img.save(os.path.join(HERE, fname))
         print(f"  assets/{fname}  {img.size}")

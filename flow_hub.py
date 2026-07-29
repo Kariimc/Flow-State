@@ -6,6 +6,7 @@ existing single-process microphone and settings state without circular imports.
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -17,6 +18,8 @@ from tkinter import filedialog, messagebox
 import numpy as np
 import pyperclip
 from PIL import Image, ImageTk
+
+import flow_pill
 
 
 LIGHT = {
@@ -91,6 +94,94 @@ class Switch(tk.Canvas):
         self.create_oval(cx - 9, 4, cx + 9, 22, fill=knob, outline="", width=0)
 
 
+class PillPreview(tk.Canvas):
+    """The floating pill, rendered by `flow_pill` exactly as the overlay does.
+
+    The Hub background is opaque, so the pill is composited onto this
+    canvas's own colour rather than the overlay's transparency key - the
+    preview would otherwise be ringed in magenta. Levels are canned: the
+    preview shows how a style moves, not what the microphone hears."""
+
+    W, H = 190, 26
+    STEP_MS = 45
+
+    def __init__(self, parent, theme_var, style_var, app, colors):
+        super().__init__(parent, width=self.W, height=self.H + 2,
+                         bg=colors["paper"], highlightthickness=0)
+        self.theme_var = theme_var
+        self.style_var = style_var
+        self.app = app
+        self.colors = colors
+        self.panel, self.badge = flow_pill.pill_layout(self.W, self.H)
+        self.bands = getattr(app, "SPEC_BANDS", 6)
+        self.amps = [1.0] * self.bands
+        self.phases = [i * 1.7 for i in range(self.bands)]
+        self.tick = 0.0
+        self.photo = None
+        self.wave = None
+        # Traces outlive the widget - switching pages destroys this canvas
+        # while the Appearance variables live on the Hub - so they are dropped
+        # the first time they fire for a canvas that is gone.
+        self._traces = [(var, var.trace_add("write", lambda *_: self.rebuild()))
+                        for var in (theme_var, style_var)]
+        self.rebuild()
+        self._schedule()
+
+    def _schedule(self):
+        # Scheduled on the window rather than on this canvas so the Hub owns
+        # the callback: the canvas is destroyed on every page change, and a
+        # timer whose owner has gone leaves a Tcl command behind.
+        self.winfo_toplevel().after(self.STEP_MS, self._animate)
+
+    def _release(self):
+        for var, name in self._traces:
+            try:
+                var.trace_remove("write", name)
+            except tk.TclError:
+                pass
+        self._traces = []
+
+    def rebuild(self):
+        if not self.winfo_exists():
+            self._release()
+            return
+        self.delete("all")
+        theme = flow_pill.theme_name(self.theme_var.get())
+        image = flow_pill.build_pill_image(
+            self.W, self.H, theme, self.app.ASSETS_DIR,
+            key=self.colors["paper"])
+        if image is not None:
+            # Mastered on the window, not on this canvas: a Tk image whose
+            # master is destroyed under it takes its Tcl command down twice.
+            self.photo = ImageTk.PhotoImage(image, master=self.winfo_toplevel())
+            self.create_image(0, 0, image=self.photo, anchor="nw")
+        for gx in flow_pill.grid_lines(self.panel):
+            self.create_line(gx, self.panel.y0 + 1, gx, self.panel.y1 - 1,
+                             fill=flow_pill.GRID[theme])
+        bx, by, br = self.badge
+        self.create_oval(bx - br, by - br, bx + br, by + br,
+                         outline=self.colors["brand"], width=1.2)
+        cls = flow_pill.style_class(
+            flow_pill.LABEL_TO_KEY.get(self.style_var.get(),
+                                       flow_pill.DEFAULT_STYLE))
+        self.wave = cls(self, self.panel, self.bands, theme)
+
+    def _animate(self):
+        if not self.winfo_exists():
+            self._release()
+            return
+        self.tick += 0.16
+        for i in range(self.bands):
+            swell = (1 + math.sin(self.tick * (0.7 + i * 0.19) + i)) / 2
+            self.amps[i] = 0.8 + swell * (self.panel.amp - 0.8)
+            self.phases[i] += 0.10 if i % 2 == 0 else -0.14
+        try:
+            self.wave.apply(self.amps, self.phases)
+        except tk.TclError:
+            return
+        self._schedule()
+
+
 class Hub:
     NAV = [
         ("history", "History"),
@@ -157,6 +248,12 @@ class Hub:
         self.undo_hotkey_var = tk.StringVar(value=a.UNDO_HOTKEY)
         self.redo_hotkey_var = tk.StringVar(value=a.REDO_HOTKEY)
         self.theme_var = tk.StringVar(value=a.THEME)
+        self.wave_style_var = tk.StringVar(
+            value=flow_pill.KEY_TO_LABEL.get(
+                getattr(a, "WAVE_STYLE", flow_pill.DEFAULT_STYLE),
+                flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
+            )
+        )
         self.correction_mode_var = tk.StringVar(
             value=CORRECTION_MODE_LABELS.get(a.CORRECTION_MODE, "Always review")
         )
@@ -859,20 +956,42 @@ class Hub:
             ).pack(side="left", padx=(6, 0))
         return frame
 
+    def _pill_preview(self, host):
+        """The real pill, drawn by the same code the overlay uses, animating
+        the selected style off a canned level pattern."""
+        preview = PillPreview(host, self.theme_var, self.wave_style_var,
+                              self.app, self.colors)
+        self.pill_preview = preview
+        return preview
+
     def _page_appearance(self):
         self._intro("Keep the paper-and-ink identity while tuning the Hub and floating pill.")
         section = self._section("Hub")
         self._row(
-            section, "Theme", "Light drafting paper or charcoal night paper.",
+            section, "Theme",
+            "Light drafting paper or charcoal night paper. The floating pill "
+            "follows the same choice.",
             lambda host: self._choice(host, self.theme_var, ["light", "dark"]),
         )
         section = self._section("Flow pill")
         self._row(section, "Fade when idle", "Seconds before the pill hides.",
                   lambda host: self._entry(host, self.fade_var, 10))
+        self._row(
+            section, "Waveform style",
+            "How your voice is drawn inside the pill. Every style reads the "
+            "same six octave bands.",
+            lambda host: self._choice(
+                host, self.wave_style_var, list(flow_pill.STYLE_LABELS), 18),
+        )
+        self._row(section, "Preview",
+                  "The pill exactly as it floats, with the selected style running.",
+                  self._pill_preview)
         tk.Label(
             section,
-            text="The microphone badge is compact and centered inside the existing pill. "
-                 "Its screen position and waveform geometry are unchanged.",
+            text="The pill is the shipped brand art rebuilt at bar size, so the "
+                 "F badge and bezel stay crisp; the ring around the badge carries "
+                 "recording state. Saving applies the style and theme to the live "
+                 "pill without a restart. Its screen position is unchanged.",
             font=("Segoe UI", 8), fg=self.colors["muted"], bg=self.colors["paper"],
             justify="left", wraplength=600,
         ).pack(anchor="w", padx=16, pady=(4, 12))
@@ -1792,6 +1911,8 @@ class Hub:
             "IDLE_FADE": fade,
             "HISTORY_DAYS": retention,
             "THEME": self.theme_var.get(),
+            "WAVE_STYLE": flow_pill.LABEL_TO_KEY.get(
+                self.wave_style_var.get(), flow_pill.DEFAULT_STYLE),
             "OPEN_HUB": bool(self.open_hub_var.get()),
             "CORRECTION_MODE": CORRECTION_MODE_VALUES.get(
                 self.correction_mode_var.get()
@@ -1808,11 +1929,26 @@ class Hub:
         except (OSError, ValueError) as exc:
             self.flash("Settings save failed: " + str(exc))
             return
+        self._push_appearance(data)
         theme_changed = self.colors is not (DARK if self.theme_var.get() == "dark" else LIGHT)
         self.flash("Saved; restart applies engine, microphone, and shortcuts")
         if theme_changed:
             self.colors = DARK if self.theme_var.get() == "dark" else LIGHT
             self.top.after(350, self._rebuild_for_theme)
+
+    def _push_appearance(self, data):
+        """Ask the overlay to restyle itself in place.
+
+        Appearance is the one settings group that shows up somewhere other
+        than the Hub, so it is handed to the overlay's own event queue rather
+        than left waiting for a restart."""
+        try:
+            self.app.ui_events.put((
+                "appearance",
+                {"wave_style": data["WAVE_STYLE"], "theme": data["THEME"]},
+            ))
+        except (AttributeError, KeyError):
+            pass
 
     def _rebuild_for_theme(self):
         for child in self.top.winfo_children():
