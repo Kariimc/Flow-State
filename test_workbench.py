@@ -219,6 +219,25 @@ class EmbeddedPillTests(unittest.TestCase):
         self.root.update_idletasks()
         self.assertEqual(panel.overlay.state, "idle")
 
+    def test_the_panel_never_opens_taller_than_the_screen(self):
+        """The panel opened at a hardcoded 900px. On a laptop - and on any
+        scaled display, where the same pixels buy less screen - the bottom of
+        the window sat below the bottom of the monitor, taking the pill
+        controls and the Apply button with it. Nothing looked broken; those
+        controls simply were not on screen, which reads as the tool not
+        having them."""
+        for screen in (600, 720, 768, 800, 900, 1080, 1440, 2160):
+            with self.subTest(screen=screen):
+                height = workbench.fit_height(screen)
+                self.assertLessEqual(
+                    30 + height, screen,
+                    "a %dpx window opens past the bottom of a %dpx screen"
+                    % (height, screen))
+                self.assertGreater(height, 300, "unusably short")
+        # and it still uses the room a tall screen has
+        self.assertGreater(workbench.fit_height(1440),
+                           workbench.fit_height(768))
+
     def test_a_preview_pill_never_writes_the_apps_saved_position(self):
         """The workbench's pill is dragged around constantly while tuning,
         and every drop was writing `overlay_pos.txt`. The next real launch

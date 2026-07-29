@@ -502,7 +502,34 @@ class Hub:
         ).pack(anchor="w", fill="x")
 
     def _pixel_scale(self):
-        """Device pixels per logical pixel: 1.0 at 96 DPI, 1.5 at 144."""
+        """Device pixels per logical pixel: 1.0 at 96 DPI, 1.5 at 144.
+
+        Windows is asked directly, because Tk's own `scaling` reports 1.333
+        on most Windows setups no matter what the display is actually set to.
+        Trusting it means never detecting a scaled display at all, which is
+        why the first attempt at this changed nothing on a 150% screen."""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = self.top.winfo_id()
+            dpi = 0
+            if hasattr(user32, "GetDpiForWindow"):
+                dpi = user32.GetDpiForWindow(hwnd)
+            if not dpi:                      # before Windows 10 1607
+                gdi32, LOGPIXELSX = ctypes.windll.gdi32, 88
+                hdc = user32.GetDC(hwnd)
+                try:
+                    dpi = gdi32.GetDeviceCaps(hdc, LOGPIXELSX)
+                finally:
+                    user32.ReleaseDC(hwnd, hdc)
+            # sanity-checked rather than trusted: off Windows this call can
+            # come back from a stand-in module as something that is not a
+            # number at all, and a bad answer here silently resizes the mark
+            dpi = int(dpi)
+            if 48 <= dpi <= 480:
+                return min(4.0, max(1.0, dpi / 96.0))
+        except (AttributeError, OSError, TypeError, ValueError, tk.TclError):
+            pass                             # not Windows, or too old to ask
         try:
             points = float(self.top.tk.call("tk", "scaling"))
         except (tk.TclError, ValueError):
