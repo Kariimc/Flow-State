@@ -41,7 +41,8 @@ BADGE_CROP = 1.06          # crop past the badge's rim so it keeps its edge
 # by the end of it - so the edges are put back afterwards. 120%: enough to
 # read as cut rather than printed, under the ~170% where the light art starts
 # ringing a white halo around the mark.
-BADGE_SHARPEN = (1.2, 120, 2)      # unsharp radius, percent, threshold
+BADGE_SHARPEN = 120                # unsharp strength, %. 0 turns it off
+BADGE_UNSHARP = (1.2, 2)           # its radius and threshold
 SPLIT_LEFT = 0.313                         # left slice ends here (past the badge)
 SPLIT_RIGHT = 0.802                        # right slice starts here
 CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
@@ -145,21 +146,16 @@ def pill_layout(width, height):
 
 
 def rest_size(height, theme, assets_dir):
-    """Size of the resting pill: the same art at the narrowest width that
-    still keeps both caps, so all that is left is the F.
+    """Size of the resting pill: the badge, square.
 
-    Falls back to the art's own proportions when the art cannot be read, so
-    the caller always gets a usable size."""
+    It used to be the art squeezed to its two caps - a small stadium, and
+    shorter than the bar as well, so the shrink changed width, height and
+    outline together and read as one shape being swapped for another. Square
+    at the bar's own height means only the width moves, which is what makes
+    the transition smooth. `theme` and `assets_dir` are kept because the
+    caller has always passed them and the signature is public."""
     height = max(12, int(round(height)))
-    dims = _art_size(theme, assets_dir)
-    if dims is None:
-        return int(round(height * 1.45)), height
-    aw, ah = dims
-    scale = height / ah
-    lo, hi = int(SPLIT_LEFT * aw), int(SPLIT_RIGHT * aw)
-    left_w = max(1, round(lo * scale))
-    right_w = max(1, round((aw - hi) * scale))
-    return left_w + right_w + 1, height
+    return height, height
 
 
 def _art_size(theme, assets_dir):
@@ -360,8 +356,30 @@ def _finished_art(theme, assets_dir):
     return Image.fromarray(np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
 
 
+def build_rest_image(size, theme, assets_dir, key=KEY_COLOR):
+    """The resting pill: the badge alone, on the transparency key.
+
+    Rest used to be the whole pill squeezed until only its two caps were
+    left - a small stadium, shorter than the bar it came from, so shrinking
+    into it changed height and shape at once and read as a jump. The badge on
+    its own at the bar's own height changes one dimension, which is what
+    makes the transition read as the pill closing rather than swapping."""
+    badge = build_badge_image(size, theme, assets_dir, None)
+    if badge is None:
+        return None
+    try:
+        return _key_out(badge, key)
+    except (OSError, ValueError):
+        return None
+
+
 def build_badge_image(size, theme, assets_dir, bg):
-    """Just the F badge, at `size` px square, flattened onto `bg`.
+    """Just the F badge, at `size` px square.
+
+    `bg` is an "#rrggbb" string to flatten onto, for a Tk label that cannot
+    show what sits behind a transparent pixel. Pass None to get it back RGBA
+    with everything outside the disc cut away, which is what the overlay
+    needs so the desktop shows through.
 
     The same holofoil F and obsidian crystal the pill carries, cut out of the
     same art so the two marks cannot drift apart. `bg` is an "#rrggbb" string
@@ -370,7 +388,8 @@ def build_badge_image(size, theme, assets_dir, bg):
 
     Returns None when the art or Pillow is missing, which is the caller's cue
     to fall back to type."""
-    cache_key = ("badge", size, theme_name(theme), assets_dir, bg)
+    cache_key = ("badge", size, theme_name(theme), assets_dir, bg,
+                 BADGE_SHARPEN)   # tunable live, so it keys the cache
     if cache_key in _IMAGE_CACHE:
         return _IMAGE_CACHE[cache_key]
     try:
@@ -387,10 +406,11 @@ def build_badge_image(size, theme, assets_dir, bg):
         crop = flat.crop((round(bx - reach), round(by - reach),
                           round(bx + reach), round(by + reach)))
         crop = crop.resize((size, size), Image.LANCZOS)
-        radius, percent, threshold = BADGE_SHARPEN
-        if percent:
+        if BADGE_SHARPEN:
+            radius, threshold = BADGE_UNSHARP
             crop = crop.filter(ImageFilter.UnsharpMask(
-                radius=radius, percent=percent, threshold=threshold))
+                radius=radius, percent=int(BADGE_SHARPEN),
+                threshold=threshold))
         # The badge is round and the crop is square, so its corners carry the
         # pill's paper. On the pill that paper is the background; here it is a
         # visible tile behind the disc, so cut it away.
@@ -399,9 +419,13 @@ def build_badge_image(size, theme, assets_dir, bg):
         ImageDraw.Draw(disc).ellipse(
             (0, 0, big - 1, big - 1), fill=255)
         disc = disc.resize((size, size), Image.LANCZOS)
-        paper = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
-        out = Image.new("RGB", (size, size), paper)
-        out.paste(crop, (0, 0), disc)
+        if bg is None:
+            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            out.paste(crop, (0, 0), disc)
+        else:
+            paper = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
+            out = Image.new("RGB", (size, size), paper)
+            out.paste(crop, (0, 0), disc)
         image = out
     except (OSError, ValueError):
         return None
