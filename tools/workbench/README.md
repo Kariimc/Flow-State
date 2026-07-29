@@ -1,29 +1,61 @@
 # Layout workbench
 
-A single self-contained HTML page for tuning the floating pill and the Hub
-against the real geometry, rather than against a mock-up of it. It ports
-`flow_pill.py`'s layout and all six waveform styles to canvas and renders the
-shipped brand art, so a value that looks right in the page is a value that
-works in the app.
-
-Open `workbench.html` in a browser. Drag the pill, drag the ⠿ handles on the
-Hub, move the sliders, then **Export changes** — the export names the real
-constant behind every value you moved.
-
-## Keeping it honest
-
-The page reports what you changed *against a baseline*, and that baseline is
-generated from the source, not hand-written:
+Tune the app's layout against the app.
 
 ```
-python tools/workbench/sync_baseline.py          # rewrite the baseline
-python tools/workbench/sync_baseline.py --stamp  # what the source is now
+python tools/workbench/workbench.py
 ```
 
-Run the sync after applying a round of changes. Every export begins with the
-baseline stamp it was produced from; if that stamp does not match `--stamp`,
-the export came from a stale page and its values may already be applied.
+A control panel opens next to **the real Hub** — the actual `flow_hub.Hub`,
+in the actual fonts and widgets your machine has, rebuilt as you move a
+slider. Not a preview of it, not a mock-up of it. The window you are looking
+at is the window the app opens.
 
-Off Windows, point `FLOW_STUBS` at a directory holding stand-ins for
-`winsound`, `keyboard`, `pyperclip`, `pystray` and `sounddevice` so the
-runtime modules import.
+**Apply to source** writes the values into `flow.py`, `flow_hub.py` and
+`flow_pill.py` in place, keeping each line's trailing comment where it was.
+It only rewrites a name whose value actually differs, compared as a number —
+`0.60` and `0.6` are the same setting — so pressing it twice does nothing the
+second time. Then run the tests and commit:
+
+```
+python -m unittest discover -p 'test_*.py'
+```
+
+**Copy values** puts the same list on the clipboard if you would rather apply
+them by hand.
+
+## Why it works this way
+
+The previous workbench was an HTML page that drew its own Hub — Unicode
+glyphs where the nav icons go, web-font text where the brand mark goes, CSS
+approximations of the palette. Its numbers were real and they transferred to
+the source correctly, and the app still did not look like what had been
+tuned, because the same numbers driving a different renderer do not produce
+the same picture. It also ran on fonts that were not the app's, which is the
+difference that let a clipped wordmark ship.
+
+Tuning against a picture of the app is worth nothing if the picture and the
+app disagree. So there is no picture here.
+
+For the same reason the export reads its values back off the modules that
+drew the window rather than off the sliders. One source of truth, so what
+gets written is what you were looking at.
+
+## Adding a knob
+
+Add a row to `KNOBS` in `workbench.py`:
+
+```python
+(flow_hub, "SECTION_RADIUS", "Card radius", int, 0, 24, 1),
+```
+
+That is the whole change — the panel, the live rebuild and the source
+rewrite all read the same table. The name must match the constant's name in
+its module, because that is what gets rewritten on disk. If it does not
+match, the apply reports it as missed rather than skipping it quietly.
+
+## Off Windows
+
+Point `FLOW_STUBS` at a directory holding stand-ins for `winsound`,
+`keyboard`, `pyperclip`, `pystray`, `sounddevice` and `winreg` so the runtime
+modules import, and run it under Xvfb.
