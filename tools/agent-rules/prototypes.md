@@ -60,6 +60,27 @@ Concretely:
 This overrides any general prototyping skill or instruction that would
 otherwise produce a standalone HTML mock-up.
 
+## A fixed size that has to hold text is a bug waiting to ship
+
+A container sized in pixels that must hold text is a **floor, not an
+answer** — the fonts on my machine are not the fonts on yours, and a layout
+that fits in every one of your renders can still clip on mine. Measure what
+has to fit and take the larger.
+
+When something genuinely does not fit, be deliberate about what gives,
+because every default is wrong:
+
+- **Never shave the type** to make room. Type sizes are usually a tuned
+  decision; a fitting loop that steps under them overrides it silently.
+- **Never drop an element** because it no longer fits. Clamping a logo to a
+  minimum and then skipping it below that minimum ships an app with no logo
+  and says nothing.
+- **Never let the layout engine pick.** Flex/pack/grid starve whatever was
+  added last, which is rarely the thing you would have chosen to lose.
+
+Grow the container. If something must give, make it an image rather than
+text, and put a test on which one gives.
+
 ## Scope instructions at their full width
 
 When an instruction names a category — "the icons", "the type", "the
