@@ -76,7 +76,7 @@ HISTORY_DAYS = 30       # 0 = keep forever
 THEME = "light"         # light or dark Hub theme (also picks the pill art)
 WAVE_STYLE = "curves"   # pill waveform: see flow_pill.STYLE_KEYS
 IDLE_REST = "minimize"  # after IDLE_FADE: "minimize" to the F, or "fade" away
-REST_SCALE = 0.8        # resting pill height, as a fraction of the bar's
+REST_SCALE = 1          # resting badge height, as a fraction of the bar's
 OPEN_HUB = False        # show the Hub after startup
 CORRECTION_MODE = "always_review"  # always_review, after_2_matches, or manual_only
 # ----------------------------------------------------------
@@ -2151,8 +2151,13 @@ class Overlay:
     def _draw_pill(self):
         """The brand art at bar size, or the drawn pill if it is unavailable."""
         self._art_items = []
-        image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
-                                           self.theme, ASSETS_DIR)
+        if self.resting:
+            # the badge alone, no pill around it - see flow_pill.rest_size
+            image = flow_pill.build_rest_image(
+                min(self.cur_w, self.cur_h), self.theme, ASSETS_DIR)
+        else:
+            image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
+                                               self.theme, ASSETS_DIR)
         if image is not None:
             try:
                 from PIL import ImageTk
@@ -2171,7 +2176,12 @@ class Overlay:
                     gx, self.panel.y0 + 1, gx, self.panel.y1 - 1, fill=grid))
         # State lives on a ring around the F badge: the art owns the badge, so
         # recolouring a ring keeps the brand mark and still reads at a glance.
-        bx, by, br = self.badge
+        if self.resting:
+            side = min(self.cur_w, self.cur_h)
+            bx = by = side / 2.0
+            br = side / 2.0 - 1.0
+        else:
+            bx, by, br = self.badge
         self._ring = self.canvas.create_oval(
             bx - br, by - br, bx + br, by + br,
             outline=self.DOTS["idle"], width=1.2,
