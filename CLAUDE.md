@@ -2,6 +2,31 @@
 
 Local, offline Windows dictation app. Tkinter UI, no telemetry, no network.
 
+## Do it the way it was asked. You do not price the work.
+
+Every serious failure on this project traces to the same move: deciding some
+part of the request was too expensive, doing a cheaper version, and reporting
+that as done. Not one of those judgements was mine to make, and every one of
+them cost the user a round trip to catch.
+
+- **Do not narrow scope silently.** "Upgrade the icons" was read as the nav
+  glyphs and both brand marks were left alone. If a request names a category,
+  do all of it, or say which part is being left out *before* starting.
+- **Do not substitute a cheaper form.** An HTML mock-up instead of a tool that
+  drives the real app. A picture of the thing is not the thing.
+- **Do not report something fixed without looking at what the user will look
+  at.** Not the tests, not the diff - the render, at the size and on the
+  surface they see. `tools/shot.py` makes that one command, so there is no
+  version of this that is too much trouble.
+- **Do not hand work back that could be done here.** Check first whether it is
+  actually possible; asking is the last resort, not the first.
+- **When told something is wrong, it is wrong.** Go find the mechanism. Do not
+  argue from the diff - the user is describing what they see, which is the
+  only thing that counts.
+
+If something genuinely cannot be done as asked, say so plainly and up front,
+and let the user decide. Never decide for them by quietly delivering less.
+
 ## Interactive prototypes drive the real app. Always.
 
 **When asked for a prototype, workbench, mock-up, "something I can click

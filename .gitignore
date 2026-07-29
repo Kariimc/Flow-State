@@ -4,7 +4,10 @@ __pycache__/
 *.pyc
 
 # Editor / tooling local state
-.claude/
+.claude/*
+# except the verify config, which tells the global stop hook how to check
+# this repo - it has to travel or the hook has to be set up by hand
+!.claude/verify.json
 .vscode/
 .idea/
 
