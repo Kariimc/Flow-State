@@ -1,5 +1,8 @@
 import math
 import os
+import shutil
+import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -348,3 +351,60 @@ class ShippedArtTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class BadgeSourceTests(unittest.TestCase):
+    """The badge takes its pixels from a high-resolution asset when one is
+    shipped, and from the pill art when it is not. Both paths matter: the
+    fallback is what keeps the mark working with no extra asset at all, and
+    the preference is the only thing that actually adds detail rather than
+    sharpening what is left of it."""
+
+    ASSETS = os.path.join(os.path.dirname(os.path.abspath(flow_pill.__file__)),
+                          "assets")
+
+    def test_it_falls_back_to_the_pill_art_when_no_badge_asset_is_shipped(self):
+        found = flow_pill.badge_source("light", self.ASSETS)
+        self.assertIsNotNone(found)
+        art, bx, by, br = found
+        self.assertEqual(art.size, (922, 337), "not the pill art")
+        self.assertAlmostEqual(br, flow_pill.BADGE[2] * 337, places=3)
+
+    def test_a_shipped_badge_asset_wins_and_is_read_as_a_full_frame_disc(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("pill-light.png", "pill-dark.png"):
+                shutil.copy(os.path.join(self.ASSETS, name),
+                            os.path.join(folder, name))
+            side = 600
+            Image.new("RGB", (side, side), "#808080").save(
+                os.path.join(folder, "badge-light.png"))
+
+            art, bx, by, br = flow_pill.badge_source("light", folder)
+            self.assertEqual(art.size, (side, side))
+            self.assertAlmostEqual(bx, side / 2.0)
+            self.assertAlmostEqual(by, side / 2.0)
+            # the crop reach must land back on the frame it came from, or the
+            # disc would be cut smaller than the asset that was supplied
+            self.assertAlmostEqual(br * flow_pill.BADGE_CROP, side / 2.0)
+
+            # the dark theme has no asset, so it still comes off the pill art
+            dark_art, _bx, _by, _br = flow_pill.badge_source("dark", folder)
+            self.assertNotEqual(dark_art.size, (side, side))
+
+    def test_the_sheet_splits_into_one_badge_per_theme(self):
+        sys.path.insert(0, self.ASSETS)
+        import build_assets
+
+        src_w, src_h, _pad, _lw, _dw = build_assets.BADGE_SHEET
+        with tempfile.TemporaryDirectory() as folder:
+            sheet = os.path.join(folder, "sheet.png")
+            Image.new("RGB", (src_w * 4, src_h * 4), "#404040").save(sheet)
+            out = build_assets.split_badge_sheet(sheet)
+            self.assertEqual(set(out), {"badge-light.png", "badge-dark.png"})
+            for name, image in out.items():
+                with self.subTest(name=name):
+                    # square, and a real fraction of the sheet rather than a
+                    # sliver from a box that drifted
+                    self.assertAlmostEqual(image.width / image.height, 1.0,
+                                           places=1)
+                    self.assertGreater(image.width, src_w)
+
