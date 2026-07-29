@@ -14,8 +14,10 @@ in the fonts and widgets the machine actually has. What you tune is what you
 get, and "Apply to source" writes the values into flow.py / flow_hub.py /
 flow_pill.py so nothing has to be copied by hand.
 
-    python tools/workbench/workbench.py
+    .venv/Scripts/python.exe tools/workbench/workbench.py
 
+The venv's Python: this imports `flow`, which imports `keyboard` and
+`sounddevice`, and those live in `.venv` rather than the system Python.
 Needs a desktop session. On a headless box run it under Xvfb.
 """
 import ast
@@ -31,9 +33,23 @@ sys.path.insert(0, ROOT)
 if os.environ.get("FLOW_STUBS"):                      # off Windows
     sys.path.insert(0, os.environ["FLOW_STUBS"])
 
-import flow                                                       # noqa: E402
-import flow_hub                                                   # noqa: E402
-import flow_pill                                                  # noqa: E402
+try:
+    import flow                                                   # noqa: E402
+    import flow_hub                                               # noqa: E402
+    import flow_pill                                              # noqa: E402
+except ImportError as exc:
+    # The bare ImportError names `keyboard` and leaves you guessing. The
+    # cause is almost always the system Python rather than the venv's, and
+    # saying which beats saying what.
+    raise SystemExit(
+        "%s\n\n"
+        "This drives the real app, so it needs the app's dependencies.\n"
+        "Run it with the venv's Python:\n\n"
+        "    .venv%sScripts%spython.exe tools%sworkbench%sworkbench.py\n\n"
+        "Off Windows, point FLOW_STUBS at a directory of stand-ins for the\n"
+        "platform modules (winsound, keyboard, pyperclip, pystray,\n"
+        "sounddevice, winreg)."
+        % (exc, os.sep, os.sep, os.sep, os.sep)) from exc
 
 
 # Every knob, as (target, attribute, label, kind, low, high, step).

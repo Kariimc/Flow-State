@@ -3,8 +3,13 @@
 Tune the app's layout against the app.
 
 ```
-python tools/workbench/workbench.py
+.\.venv\Scripts\python.exe tools\workbench\workbench.py
 ```
+
+The venv's Python, not the system one — `flow.py` imports `keyboard`,
+`sounddevice` and friends, and those are installed in `.venv`. And
+`python.exe` rather than `pythonw.exe`, so a traceback lands in the console
+instead of the window silently never appearing.
 
 A control panel opens next to **the real Hub** — the actual `flow_hub.Hub`,
 in the actual fonts and widgets your machine has, rebuilt as you move a
