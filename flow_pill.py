@@ -376,6 +376,32 @@ def build_rest_image(size, theme, assets_dir, key=KEY_COLOR):
         return None
 
 
+def badge_source(theme, assets_dir):
+    """Where the badge's pixels come from, and how big its disc is there.
+
+    Prefers a dedicated high-resolution badge if one is shipped. The pill art
+    carries the badge at ~256px across, which is a heavy downscale by the time
+    it reaches 34 and is why the mark reads soft; a larger source is the only
+    thing that actually adds detail, as opposed to sharpening what is left.
+
+    Falls back to cropping the pill art, so the badge never depends on an
+    asset being present."""
+    hi = os.path.join(assets_dir, "badge-%s.png" % theme_name(theme))
+    if os.path.exists(hi):
+        try:
+            from PIL import Image
+            art = Image.open(hi).convert("RGBA")
+            w, h = art.size
+            return art, w / 2.0, h / 2.0, min(w, h) / 2.0 / BADGE_CROP
+        except (OSError, ValueError, ImportError):
+            pass
+    art = _finished_art(theme, assets_dir)
+    if art is None:
+        return None
+    aw, ah = art.size
+    return art, BADGE[0] * aw, BADGE[1] * ah, BADGE[2] * ah
+
+
 def build_badge_image(size, theme, assets_dir, bg):
     """Just the F badge, at `size` px square.
 
@@ -400,11 +426,10 @@ def build_badge_image(size, theme, assets_dir, bg):
     except ImportError:
         return None
     try:
-        flat = _finished_art(theme, assets_dir)
-        if flat is None:
+        found = badge_source(theme, assets_dir)
+        if found is None:
             return None
-        aw, ah = flat.size
-        bx, by, br = BADGE[0] * aw, BADGE[1] * ah, BADGE[2] * ah
+        flat, bx, by, br = found
         reach = br * BADGE_CROP
         crop = flat.crop((round(bx - reach), round(by - reach),
                           round(bx + reach), round(by + reach)))

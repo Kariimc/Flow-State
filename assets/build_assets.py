@@ -221,3 +221,32 @@ if __name__ == "__main__":
     print("Building .ico files...")
     build_icons()
     print("Done.")
+
+# The badge sheet: both badges at native resolution in one image, so the 4K
+# upscale that sharpens them is one operation rather than one per theme. These
+# are the panel boxes inside `badge-upscale-source.png`, in its own pixels.
+BADGE_SHEET = (704, 365, 16, 333, 323)
+
+
+def split_badge_sheet(sheet="badge-4k.png"):
+    """Cut the upscaled sheet back into one badge per theme.
+
+    The upscale is a single job over both badges side by side, so this undoes
+    that packing. Boxes are scaled from the source sheet's own coordinates
+    rather than measured again, because the upscaler preserves framing and a
+    fresh bounding box would drift with whatever it did to the edges."""
+    from PIL import Image
+
+    src_w, src_h, pad, light_w, dark_w = BADGE_SHEET
+    big = Image.open(sheet).convert("RGB")
+    sx, sy = big.width / src_w, big.height / src_h
+    boxes = {
+        "light": (pad, pad, pad + light_w, pad + light_w),
+        "dark": (2 * pad + light_w, pad, 2 * pad + light_w + dark_w,
+                 pad + dark_w),
+    }
+    out = {}
+    for theme, (x0, y0, x1, y1) in boxes.items():
+        out["badge-%s.png" % theme] = big.crop(
+            (round(x0 * sx), round(y0 * sy), round(x1 * sx), round(y1 * sy)))
+    return out
