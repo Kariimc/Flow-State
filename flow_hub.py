@@ -68,20 +68,27 @@ SECTION_RADIUS = 8     # section card corner, px (0 for square)
 SECTION_INSET = 2      # gap between the card's edge and its content
 
 
-def _round_rect(canvas, x0, y0, x1, y1, r, **kw):
+def _round_rect(canvas, x0, y0, x1, y1, r, steps=8, **kw):
     """A rounded rectangle on a Tk canvas, which has no such primitive.
 
-    Doubling the corner points and smoothing the polygon rounds exactly those
-    corners: a smoothed spline pulled twice through the same point stays on
-    the straight run, and bends only across the gap between the pairs."""
-    r = max(0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
-    points = [
-        x0 + r, y0, x1 - r, y0, x1, y0,
-        x1, y0 + r, x1, y1 - r, x1, y1,
-        x1 - r, y1, x0 + r, y1, x0, y1,
-        x0, y1 - r, x0, y0 + r, x0, y0,
-    ]
-    return canvas.create_polygon(points, smooth=True, **kw)
+    The corner arcs are generated point by point rather than left to
+    `smooth=True`. Tk's smoothing is a B-spline, so it only passes through the
+    midpoints between control points: a corner asked for at radius r comes out
+    at about r/2, and the straight edges bow outward at every control point.
+    Walking the quarter-circles gives the radius that was asked for and leaves
+    the edges straight."""
+    r = max(0.0, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+    if r <= 0:
+        return canvas.create_polygon([x0, y0, x1, y0, x1, y1, x0, y1], **kw)
+    # centre and start angle of each corner, clockwise in screen coordinates
+    corners = ((x0 + r, y0 + r, 180.0), (x1 - r, y0 + r, 270.0),
+               (x1 - r, y1 - r, 0.0), (x0 + r, y1 - r, 90.0))
+    points = []
+    for cx, cy, start in corners:
+        for step in range(steps + 1):
+            angle = math.radians(start + 90.0 * step / steps)
+            points += [cx + r * math.cos(angle), cy + r * math.sin(angle)]
+    return canvas.create_polygon(points, **kw)
 
 
 def _f(family, size, *style):
