@@ -57,7 +57,7 @@ DARK = {
 # Tuned in the layout workbench. Kept together and applied through `_f()` and
 # the `_pad` helpers so the next round is one edit per number rather than a
 # hunt through sixty font tuples.
-SIDEBAR_W = 170        # px
+SIDEBAR_W = 170        # px - a floor; the real width is measured, see below
 PAGE_PAD = 0.60        # scales the page's outer padding
 SECTION_GAP = 0.70     # scales the gap between section cards
 ROW_PAD = 0.70         # scales a row's vertical padding
@@ -67,7 +67,7 @@ GRID_MAJOR = GRID_STEP * 5   # every fifth line is drawn in the major colour
 SECTION_RADIUS = 8     # section card corner, px (0 for square)
 SECTION_INSET = 2      # gap between the card's edge and its content
 BRAND_MARK = 34        # the sidebar's F badge, px square
-BRAND_MARK_MIN = 20    # below this it is a smudge, so drop it and keep words
+BRAND_GAP = 8          # between the mark and the wordmark, px
 NAV_ROW_PAD = 9        # a nav row's inset from the sidebar's edge, px
 NAV_ACCENT = 3         # the selected row's brand rule, px wide
 NAV_ICON_BOX = (18, 8, 6)     # the glyph's width, then the gap either side
@@ -326,7 +326,9 @@ class Hub:
         self.top.configure(bg=c["bg"])
         self.shell = tk.Frame(self.top, bg=c["paper"])
         self.shell.pack(fill="both", expand=True, padx=14, pady=14)
-        self.sidebar = tk.Frame(self.shell, width=SIDEBAR_W, bg=c["paper2"])
+        self.sidebar_w = self._sidebar_width()
+        self.sidebar = tk.Frame(self.shell, width=self.sidebar_w,
+                                bg=c["paper2"])
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
         # The rule between the sidebar and the page, which the workbench draws
@@ -433,6 +435,37 @@ class Hub:
             side="right", pady=11
         )
 
+    def _sidebar_width(self):
+        """How wide the sidebar has to be, in the fonts this machine has.
+
+        `SIDEBAR_W` is a floor, not the answer. It was tuned at 170 against
+        substituted fonts, and on Windows - where Segoe UI and Georgia are
+        real and wider - 170 does not hold the content: the wordmark left so
+        little room that the badge was shrunk under its own floor and dropped
+        entirely, and "Delivery queue" was cut to "Delivery qu" with its count
+        sliced in half.
+
+        Neither is an acceptable way to lose. Shaving type overrides a tuned
+        decision, and quietly deleting the brand mark is worse. So the width
+        is measured from what actually has to fit and the floor is only a
+        floor. Everything inside can then be drawn at its intended size."""
+        pad = _pad(18, PAGE_PAD)
+        title = tkfont.Font(root=self.top, font=_f("Georgia", 13, "bold"))
+        sub = tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", 8))
+        brand = (2 * pad + BRAND_MARK + BRAND_GAP
+                 + max(title.measure("Flow State"),
+                       sub.measure("LOCAL DICTATION")))
+
+        label = tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", 10))
+        count = tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", 8))
+        nav = (2 * NAV_ROW_PAD + sum(NAV_ICON_BOX) + sum(NAV_BADGE_GAP)
+               + 2 * NAV_BADGE_PAD + count.measure("99")
+               + max(label.measure(text) for _key, text in self.NAV))
+
+        footer = tkfont.Font(root=self.top, font=_f("Segoe UI", 8))
+        foot = 2 * 18 + footer.measure("Flow State | offline")
+        return max(SIDEBAR_W, brand, nav, foot)
+
     def _brand_block(self):
         """The stylized F, then the wordmark beside it.
 
@@ -447,23 +480,18 @@ class Hub:
         round - the wordmark is the thing you read."""
         c = self.colors
         pad = _pad(18, PAGE_PAD)
-        gap = 8
         title = tkfont.Font(root=self.top, font=_f("Georgia", 13, "bold"))
         sub = tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", 8))
-        words = max(title.measure("Flow State"), sub.measure("LOCAL DICTATION"))
-        mark = min(BRAND_MARK, SIDEBAR_W - 2 * pad - gap - words)
 
         brand = tk.Frame(self.sidebar, bg=c["paper2"])
         brand.pack(fill="x", padx=pad, pady=(18, 24))
-        self._brand_mark = None
-        if mark >= BRAND_MARK_MIN:
-            self._brand_mark = self._badge_photo(mark)
+        self._brand_mark = self._badge_photo(BRAND_MARK)
         if self._brand_mark is not None:
             tk.Label(
                 brand, image=self._brand_mark, bd=0, bg=c["paper2"],
             ).pack(side="left")
         name = tk.Frame(brand, bg=c["paper2"])
-        name.pack(side="left", padx=(gap, 0), pady=(2, 0))
+        name.pack(side="left", padx=(BRAND_GAP, 0), pady=(2, 0))
         tk.Label(
             name, text="Flow State", font=title, anchor="w",
             fg=c["text"], bg=c["paper2"],
