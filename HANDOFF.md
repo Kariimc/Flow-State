@@ -17,8 +17,8 @@ setting, and `assets/build_assets.py` no longer leaves export checkerboard in
 Verified on Linux under Xvfb by photographing the real `Overlay` and the
 real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
 transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
-off Windows, and two Hub tests fail there for environment reasons only (Linux
-font metrics, and the Win32 edit-control snapshot).
+off Windows, and one Hub test fails there for an environment reason only (the
+Win32 edit-control snapshot).
 
 Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.png`,
 `flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added
@@ -47,9 +47,10 @@ Use it: hold or tap **Ctrl+Win**, speak, release. Text appears at your cursor.
 - **Ctrl+Win+Shift+Space** = pause or resume the same continuous session.
 - **Esc twice** quickly = quit.
 
-The desktop shortcut opens the **Hub**. Its navigation is History, Recovery,
-Delivery queue, Dictionary, Accuracy, General, Dictation, Audio & mic, Appearance,
-Privacy, Files & meetings, and Statistics. The app also lives in the system
+The desktop shortcut opens the **Hub**. Its navigation is General, Delivery
+queue, History, Dictionary, Dictation, Accuracy, Audio & mic, Appearance,
+Files & meetings, Statistics, Recovery, and Privacy - ordered by how often a
+page is opened rather than by kind. The app also lives in the system
 tray and can start with Windows when the Hub's autostart setting is enabled.
 
 ---
@@ -169,9 +170,14 @@ The sidebar has no "SETTINGS" divider any more. `NAV` is ordered by how often a
 page is opened rather than by kind, which interleaves settings pages with
 content pages and leaves no line to draw between them.
 
-Rounded section cards are **not** available: the Hub is built from `tk.Frame`,
-which has square corners. Doing it would mean rebuilding every section on a
-Canvas, which would take the scroll region and the section tests with it.
+Section cards are rounded (`SECTION_RADIUS`), which a `tk.Frame` cannot do on
+its own. `_section()` packs the content into a plain frame and `_card()` draws
+the card beneath it on a canvas: paper fill, rounded outline, via
+`_round_rect()` - a smoothed polygon with doubled corner points, since a Tk
+canvas has no rounded-rectangle primitive. The card can be opaque because the
+page behind it is the same flat paper; the graph rules are separate 1px
+widgets stacked below the sections, so a square section was already covering
+them. Only the border changes shape.
 
 Palette is deliberate — no violet, no generic blue gradients, no vibe-coded
 look. It is the "Aural Imbalance" reference artwork: warm ink on paper.

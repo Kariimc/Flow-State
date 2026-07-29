@@ -64,6 +64,24 @@ ROW_PAD = 0.70         # scales a row's vertical padding
 TYPE_SCALE = 0.82      # scales every font size
 GRID_STEP = 13         # graph-paper spacing, px
 GRID_MAJOR = GRID_STEP * 5   # every fifth line is drawn in the major colour
+SECTION_RADIUS = 8     # section card corner, px (0 for square)
+SECTION_INSET = 2      # gap between the card's edge and its content
+
+
+def _round_rect(canvas, x0, y0, x1, y1, r, **kw):
+    """A rounded rectangle on a Tk canvas, which has no such primitive.
+
+    Doubling the corner points and smoothing the polygon rounds exactly those
+    corners: a smoothed spline pulled twice through the same point stays on
+    the straight run, and bends only across the gap between the pairs."""
+    r = max(0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
+    points = [
+        x0 + r, y0, x1 - r, y0, x1, y0,
+        x1, y0 + r, x1, y1 - r, x1, y1,
+        x1 - r, y1, x0 + r, y1, x0, y1,
+        x0, y1 - r, x0, y0 + r, x0, y0,
+    ]
+    return canvas.create_polygon(points, smooth=True, **kw)
 
 
 def _f(family, size, *style):
@@ -527,14 +545,39 @@ class Hub:
                      else self.colors["grid"])
             tk.Frame(self.page, bg=color, height=1).place(x=0, y=y, relwidth=1)
 
+    def _card(self, host):
+        """Draw a section's rounded card behind its content.
+
+        A `tk.Frame` has square corners and no way to round them, so the card
+        is a canvas underneath: paper fill, rounded outline. It can be opaque
+        because the page behind it is the same flat paper - the graph rules
+        are separate 1px widgets stacked below the sections, so a square
+        section was already covering them. Nothing is lost by filling the
+        corners; only the border changes shape."""
+        c = self.colors
+        card = tk.Canvas(host, bg=c["paper"], highlightthickness=0, bd=0)
+        card.place(x=0, y=0, relwidth=1, relheight=1)
+
+        def paint(_event=None):
+            card.delete("card")
+            w, h = host.winfo_width(), host.winfo_height()
+            if w < 4 or h < 4:
+                return
+            _round_rect(card, 0.5, 0.5, w - 1.5, h - 1.5, SECTION_RADIUS,
+                        fill=c["paper"], outline=c["border"], width=1,
+                        tags="card")
+
+        host.bind("<Configure>", paint, add="+")
+        return card
+
     def _section(self, title, note=""):
         c = self.colors
-        section = tk.Frame(
-            self.page, bg=c["paper"], highlightthickness=1,
-            highlightbackground=c["border"],
-        )
-        section.pack(fill="x", padx=_pad(28, PAGE_PAD),
-                     pady=(0, _pad(16, SECTION_GAP)))
+        holder = tk.Frame(self.page, bg=c["paper"])
+        holder.pack(fill="x", padx=_pad(28, PAGE_PAD),
+                    pady=(0, _pad(16, SECTION_GAP)))
+        self._card(holder)
+        section = tk.Frame(holder, bg=c["paper"])
+        section.pack(fill="x", padx=SECTION_INSET, pady=SECTION_INSET)
         tk.Label(
             section, text=title, font=_f("Segoe UI Semibold", 11),
             fg=c["text"], bg=c["paper"],
