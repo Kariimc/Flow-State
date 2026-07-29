@@ -127,8 +127,39 @@ class Workbench:
                       "move things. No mock-up.",
                  ).pack(anchor="w", padx=10, pady=(0, 8))
 
-        body = tk.Frame(self.root)
-        body.pack(fill="both", expand=True)
+        # Scrolling, and the buttons pinned below it. The panel is taller
+        # than a laptop screen once the display is scaled, and pack hands out
+        # space in order - so an unscrolled body pushed the pill controls and
+        # the Apply button off the bottom edge with nothing to say so.
+        bar = tk.Frame(self.root)
+        bar.pack(side="bottom", fill="x", pady=8)
+        self.note = tk.Label(self.root, text="", fg="#287a53", wraplength=310,
+                             justify="left")
+        self.note.pack(side="bottom", anchor="w", padx=10, pady=(0, 6))
+        # What the badge actually came out as. "Still pixelated" is not
+        # something anyone can act on; a display scale and a pixel count are.
+        self.readout = tk.Label(self.root, text="", fg="#716e76", anchor="w",
+                                font=("Segoe UI", 8))
+        self.readout.pack(side="bottom", anchor="w", padx=10, pady=(2, 0))
+
+        shell = tk.Frame(self.root)
+        shell.pack(fill="both", expand=True)
+        canvas = tk.Canvas(shell, highlightthickness=0, width=306)
+        scroll = tk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(canvas)
+        window = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>",
+                  lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(window, width=e.width))
+        for widget in (canvas, body):
+            widget.bind("<MouseWheel>", lambda e: canvas.yview_scroll(
+                -1 if e.delta > 0 else 1, "units"))
+            widget.bind("<Button-4>", lambda _e: canvas.yview_scroll(-1, "units"))
+            widget.bind("<Button-5>", lambda _e: canvas.yview_scroll(1, "units"))
 
         for group, knobs in KNOBS:
             tk.Label(body, text=group.upper(), font=("Segoe UI Semibold", 8),
@@ -164,15 +195,11 @@ class Workbench:
                       "rested (the F)").pack(side="right", fill="x",
                                              expand=True)
 
-        bar = tk.Frame(self.root)
-        bar.pack(fill="x", pady=10)
         tk.Button(bar, text="Apply to source", command=self.apply_to_source,
                   ).pack(side="right", **pad)
         tk.Button(bar, text="Copy values", command=self.copy_values,
                   ).pack(side="right", **pad)
-        self.note = tk.Label(self.root, text="", fg="#287a53", wraplength=300,
-                             justify="left")
-        self.note.pack(anchor="w", padx=10, pady=(0, 10))
+
 
     def _knob(self, body, target, name, label, kind, low, high, step):
         row = tk.Frame(body)
@@ -258,6 +285,12 @@ class Workbench:
         self.hub.show_page(page)
         self.hub.top.geometry("+340+40")
         self.hub.show()
+
+        scale = self.hub._pixel_scale()
+        self.readout.configure(text="display %d%% · badge %d px · sidebar %d" % (
+            round(scale * 100),
+            self.hub._brand_mark.width() if self.hub._brand_mark else 0,
+            self.hub.sidebar_w))
 
         self.overlay = flow.Overlay(master=self.root)
         self.overlay.root.deiconify()
@@ -422,9 +455,21 @@ def _quote(value):
     return '"%s"' % value if re.match(r"^[A-Za-z]", value) else value
 
 
+def fit_height(screen, top=30, chrome=90, tallest=940, shortest=380):
+    """How tall the panel may open on a screen this tall.
+
+    The panel used to open at a hardcoded 900px. On a laptop - and on any
+    scaled display, where the same pixels buy less screen - that put the
+    bottom of the window below the bottom of the monitor, taking the pill
+    controls and the Apply button with it. Nothing looked broken; those
+    controls simply were not there, which reads as the tool not having
+    them."""
+    return max(shortest, min(tallest, screen - top - chrome))
+
+
 def main():
     root = tk.Tk()
-    root.geometry("330x900+10+40")
+    root.geometry("340x%d+10+%d" % (fit_height(root.winfo_screenheight()), 30))
     Workbench(root)
     root.mainloop()
 
