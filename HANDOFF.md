@@ -139,6 +139,7 @@ VAD-auto-stop can't both transcribe the same recording.
 | Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
 | Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
+| Hub layout scale (sidebar, padding, type, graph paper) | `flow_hub` module constants |
 | Autostart + single instance + desktop/tray icons | `set_autostart`, `ipc_server/send`, `make_icon` |
 | Settings persistence | `load_settings`, `save_settings`, `settings.json` |
 
@@ -156,6 +157,21 @@ The Hub marks changes that need a restart; use-time values apply immediately.
 ---
 
 ## 5. Design system
+
+**Hub layout** is a block of module constants in `flow_hub.py` - `SIDEBAR_W`,
+`PAGE_PAD`, `SECTION_GAP`, `ROW_PAD`, `TYPE_SCALE`, `GRID_STEP` - applied
+through `_f()` for fonts and `_pad()` for spacing. They exist because the
+layout workbench tunes exactly these, and sixty scattered font tuples is not
+something to re-hunt each round. `TYPE_SCALE` multiplies every font size in the
+Hub; nothing should build a font tuple by hand.
+
+The sidebar has no "SETTINGS" divider any more. `NAV` is ordered by how often a
+page is opened rather than by kind, which interleaves settings pages with
+content pages and leaves no line to draw between them.
+
+Rounded section cards are **not** available: the Hub is built from `tk.Frame`,
+which has square corners. Doing it would mean rebuilding every section on a
+Canvas, which would take the scroll region and the section tests with it.
 
 Palette is deliberate — no violet, no generic blue gradients, no vibe-coded
 look. It is the "Aural Imbalance" reference artwork: warm ink on paper.
