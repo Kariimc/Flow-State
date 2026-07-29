@@ -50,6 +50,17 @@ WAVE_BAND = (0.117, 0.910)                 # top and bottom, of pill height
 # badge holds it off, by this much of the pill's height.
 WAVE_PAD = 0.07
 
+# Holofoil on the badge's F. HOLO_CYCLES is how many bands of colour cross
+# the mark, HOLO_GRAIN the finer diffraction on top, HOLO_ANGLE the direction
+# the sheet is tilted, and the two mixes how far it goes: HOLO_MIX inside the
+# tint, HOLO_BLEND against the original metal. Set HOLO_BLEND to 0 to ship the
+# plain chrome F.
+HOLO_CYCLES = 1.15
+HOLO_GRAIN = 0.16
+HOLO_ANGLE = -32.0
+HOLO_MIX = 0.68
+HOLO_BLEND = 0.62
+
 KEY_COLOR = "#ff00ff"
 ALPHA_CUT = 128
 
@@ -198,6 +209,50 @@ def _flatten_panel(rgb, sat, size):
     return out
 
 
+def _holofoil(rgb, size):
+    """Give the badge's F the iridescence of a holofoil card.
+
+    The F and its diamond are the only blue things inside the badge - the
+    paper around them is warm on the light art and neutral on the dark - so
+    `blue - red` isolates them without touching the bezel or the paper.
+
+    Their own shading is kept and only the hue is replaced, swept diagonally
+    across the mark so it reads as one sheet of foil catching the light
+    rather than a rainbow painted on. A second, finer sweep adds the grain
+    real foil has. Saturation follows the midtones: highlights stay near
+    white and shadows stay dark, which is what stops it looking like a
+    sticker."""
+    import numpy as np
+
+    w, h = size
+    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    ys = np.arange(h)[:, None]
+    xs = np.arange(w)[None, :]
+    inside = np.hypot(xs - bx, ys - by) <= br * 0.94
+    blueness = rgb[:, :, 2] - rgb[:, :, 0]
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
+    mark = inside & (blueness > 8) & (chroma > 14)
+    if not mark.any():
+        return rgb
+
+    lum = rgb.mean(axis=2) / 255.0
+    angle = math.radians(HOLO_ANGLE)
+    sweep = ((xs - bx) * math.cos(angle) + (ys - by) * math.sin(angle)) / (2 * br)
+    phase = 2 * math.pi * (HOLO_CYCLES * sweep + HOLO_GRAIN * sweep * 7.0)
+
+    out = rgb.astype(np.float64).copy()
+    third = 2 * math.pi / 3
+    tint = np.stack([1.0 + math.sqrt(2) * np.sin(phase + i * third)
+                     for i in range(3)], axis=2)
+    # vivid through the midtones, tapering into the highlights and shadows
+    vivid = HOLO_MIX * np.sqrt(np.clip(1.0 - (2 * lum - 1.0) ** 2, 0.0, 1.0))
+    vivid = vivid[:, :, None]
+    foil = lum[:, :, None] * 255.0 * (1.0 - vivid + vivid * tint)
+    out[mark] = np.clip(
+        rgb[mark] * (1.0 - HOLO_BLEND) + foil[mark] * HOLO_BLEND, 0, 255)
+    return out.astype(np.int16)
+
+
 def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
     """The pill at overlay size, already composited onto the transparency key.
 
@@ -221,6 +276,8 @@ def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
         rgb, alpha = a[:, :, :3], a[:, :, 3]
         sat = rgb.max(axis=2) - rgb.min(axis=2)
         clean = _flatten_panel(rgb, sat, (aw, ah))
+        if HOLO_BLEND > 0:
+            clean = _holofoil(clean, (aw, ah))
         flat = Image.fromarray(
             np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
 

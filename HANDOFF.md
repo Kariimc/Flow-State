@@ -12,7 +12,7 @@ approval. The floating pill is now the shipped brand art rebuilt at bar size
 instead of a drawn stand-in, six waveform styles ship behind a new Appearance
 setting, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
-`waveform.png`. 151 tests pass, including 23 native Tk Hub tests and 22 new
+`waveform.png`. 153 tests pass, including 23 native Tk Hub tests and 22 new
 `test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
 Verified on Linux under Xvfb by photographing the real `Overlay` and the
 real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
@@ -140,6 +140,7 @@ VAD-auto-stop can't both transcribe the same recording.
 | Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
 | Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
+| Sidebar icon family | `flow_hub.Hub._nav_icon` |
 | Hub layout scale (sidebar, padding, type, graph paper) | `flow_hub` module constants |
 | Autostart + single instance + desktop/tray icons | `set_autostart`, `ipc_server/send`, `make_icon` |
 | Settings persistence | `load_settings`, `save_settings`, `settings.json` |
@@ -200,7 +201,18 @@ with a hard cut rather than blended into a magenta fringe. Missing art or a
 missing Pillow falls back to `Overlay._draw_vector_pill()`.
 
 Recording state lives on a ring around the F badge: the art owns the badge, so
-recolouring a ring keeps the brand mark and still reads at a glance. It
+recolouring a ring keeps the brand mark and still reads at a glance. The ring
+is `VERMILION` while the microphone is open - recording or continuous - and
+nothing else in the app uses that red, so it keeps meaning exactly that.
+
+The badge's F is **holofoil** (`_holofoil`). The F and its diamond are the only
+blue things inside the badge, so `blue - red` isolates them without touching the
+bezel or the paper. Their shading is kept and only the hue is replaced, swept
+diagonally so it reads as one sheet of foil catching the light rather than a
+rainbow painted on, with saturation following the midtones so highlights stay
+near white. It runs on the full-resolution art before the rebuild, so the
+downscale averages the bands into a soft iridescence at bar size.
+`HOLO_BLEND = 0` ships the plain chrome F. It
 replaced the drawn microphone glyph, which had nowhere to sit once the art
 arrived.
 
@@ -379,7 +391,7 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 151 tests.
+  `test_flow_pill.py` — 153 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.

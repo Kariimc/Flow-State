@@ -603,6 +603,43 @@ class DeliveryTests(unittest.TestCase):
 
         overlay._leave_rest.assert_called_once_with()
 
+    def test_only_a_live_microphone_turns_the_badge_ring_red(self):
+        dots = flow.Overlay.DOTS
+        self.assertEqual(dots["recording"], flow.VERMILION)
+        self.assertEqual(dots["continuous"], flow.VERMILION)
+        for state in ("idle", "paused", "transcribing", "loading"):
+            with self.subTest(state=state):
+                self.assertNotEqual(dots[state], flow.VERMILION)
+
+    def test_the_holofoil_only_touches_the_badge(self):
+        """The foil keys off blue-versus-red inside the badge circle, so it
+        must not reach the bezel, the paper, or the waveform behind it."""
+        import numpy as np
+
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                flow_pill._IMAGE_CACHE.clear()
+                plain = flow_pill.HOLO_BLEND
+                try:
+                    flow_pill.HOLO_BLEND = 0
+                    before = np.asarray(flow_pill.build_pill_image(
+                        400, 56, theme, assets)).astype(int)
+                    flow_pill._IMAGE_CACHE.clear()
+                    flow_pill.HOLO_BLEND = plain
+                    after = np.asarray(flow_pill.build_pill_image(
+                        400, 56, theme, assets)).astype(int)
+                finally:
+                    flow_pill.HOLO_BLEND = plain
+                    flow_pill._IMAGE_CACHE.clear()
+                changed = np.abs(before - after).sum(axis=2) > 6
+                self.assertTrue(changed.any(), "no foil applied")
+                ys, xs = np.where(changed)
+                _panel, badge = flow_pill.pill_layout(400, 56)
+                reach = np.hypot(xs - badge[0], ys - badge[1])
+                self.assertLessEqual(float(reach.max()), badge[2])
+
     def test_the_resting_pill_is_only_wide_enough_for_the_badge(self):
         assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
                               "assets")

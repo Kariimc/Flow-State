@@ -2027,6 +2027,7 @@ RIM = "#b9b1a0"
 ACCENT = "#4a4a73"
 AMBER = "#e8912a"
 TEAL = "#1f7f93"
+VERMILION = "#c8371e"   # the brand red: live microphone, and only that
 
 
 # ---------------------------------------------------------------- overlay
@@ -2041,7 +2042,10 @@ class Overlay:
     POLL_MS = 20
     REST_MS = 220           # one step of the shrink into, or out of, rest
     CURVE_SPEED = [0.10, -0.14, 0.17, -0.21, 0.26, -0.31]
-    DOTS = {"recording": ACCENT, "continuous": ACCENT, "paused": AMBER,
+    # The ring around the F badge. Red means the microphone is open, which is
+    # the one state worth spotting from across the room; everything else stays
+    # in the paper-and-ink palette so red keeps meaning that.
+    DOTS = {"recording": VERMILION, "continuous": VERMILION, "paused": AMBER,
             "transcribing": AMBER, "loading": ACCENT, "idle": "#b6afa2"}
     SNAP_DIST = 150
     POS_FILE = os.path.join(BASE_DIR, "overlay_pos.txt")

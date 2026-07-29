@@ -458,57 +458,84 @@ class Hub:
         )
 
     def _nav_icon(self, parent, key):
+        """The sidebar's glyph set.
+
+        One stroke weight, one optical box, round caps and joins - drawn as a
+        family rather than twelve one-off sketches. Nothing reaches the canvas
+        edge, so the icons sit on a common baseline with the labels."""
         c = self.colors
         icon = tk.Canvas(
             parent, width=18, height=18, bg=c["paper2"], highlightthickness=0,
         )
         color = c["muted"]
-        if key == "history":
-            icon.create_oval(3, 3, 15, 15, outline=color, width=1.5)
-            icon.create_line(9, 5, 9, 9, 12, 11, fill=color, width=1.5)
-        elif key == "recovery":
-            icon.create_oval(2, 2, 16, 16, outline=color, width=1.5)
-            icon.create_oval(6, 6, 12, 12, outline=color, width=1.2)
-            icon.create_line(4, 4, 7, 7, 11, 11, 14, 14, fill=color, width=1.2)
-            icon.create_line(14, 4, 11, 7, 7, 11, 4, 14, fill=color, width=1.2)
-        elif key == "delivery":
-            icon.create_polygon(2, 4, 16, 9, 2, 14, 5, 9,
-                                outline=color, fill="", width=1.4)
-        elif key == "dictionary":
-            icon.create_rectangle(2, 3, 8, 15, outline=color)
-            icon.create_rectangle(10, 3, 16, 15, outline=color)
-        elif key == "accuracy":
-            icon.create_oval(2, 2, 16, 16, outline=color, width=1.4)
-            icon.create_oval(6, 6, 12, 12, outline=color, width=1.2)
-            icon.create_line(9, 0, 9, 5, 9, 13, 9, 18, fill=color, width=1.2)
-            icon.create_line(0, 9, 5, 9, 13, 9, 18, 9, fill=color, width=1.2)
-        elif key == "general":
-            icon.create_oval(5, 5, 13, 13, outline=color, width=1.5)
-            icon.create_line(9, 1, 9, 5, 9, 13, 9, 17, fill=color)
-            icon.create_line(1, 9, 5, 9, 13, 9, 17, 9, fill=color)
-        elif key == "dictation":
-            icon.create_oval(6, 2, 12, 11, outline=color, width=1.5)
-            icon.create_arc(
-                3, 6, 15, 15, start=0, extent=-180,
-                style=tk.ARC, outline=color,
+        weight = 1.4
+
+        def line(*points, width=weight):
+            icon.create_line(*points, fill=color, width=width,
+                             capstyle="round", joinstyle="round")
+
+        def oval(x0, y0, x1, y1, width=weight, fill=""):
+            icon.create_oval(x0, y0, x1, y1, outline=color, width=width,
+                             fill=fill)
+
+        def shape(*points, width=weight, solid=False):
+            icon.create_polygon(
+                *points, fill=color if solid else "",
+                outline="" if solid else color,
+                width=0 if solid else width, joinstyle="round",
             )
-            icon.create_line(9, 14, 9, 17, fill=color)
-        elif key == "audio":
-            for x, height in ((3, 6), (6, 12), (9, 16), (12, 10), (15, 5)):
-                icon.create_line(x, 9 - height / 2, x, 9 + height / 2, fill=color)
-        elif key == "appearance":
-            icon.create_oval(2, 2, 16, 16, outline=color)
-            icon.create_oval(5, 5, 8, 8, fill=color, outline="")
-            icon.create_oval(10, 4, 13, 7, fill=color, outline="")
-        elif key == "privacy":
-            icon.create_polygon(9, 2, 15, 5, 14, 12, 9, 16, 4, 12, 3, 5,
-                                outline=color, fill="", width=1.5)
-        elif key == "files":
-            icon.create_rectangle(3, 5, 15, 15, outline=color)
-            icon.create_line(3, 5, 7, 2, 11, 5, fill=color)
-        else:
-            icon.create_line(3, 15, 3, 10, 7, 10, 7, 5, 11, 5, 11, 12,
-                             15, 12, 15, 2, fill=color, width=1.5)
+
+        if key == "history":                       # clock
+            oval(3, 3, 15, 15)
+            line(9, 5.6, 9, 9.2, 11.9, 10.9)
+        elif key == "recovery":                    # step back
+            icon.create_arc(3.8, 3.8, 14.2, 14.2, start=70, extent=270,
+                            style=tk.ARC, outline=color, width=weight)
+            shape(10.6, 1.2, 16.0, 4.0, 10.8, 7.0, solid=True)
+        elif key == "delivery":                    # paper plane
+            shape(2.6, 9.0, 15.6, 3.2, 10.2, 15.2, 8.4, 10.2)
+            line(2.6, 9.0, 8.4, 10.2)
+        elif key == "dictionary":                  # open book
+            line(9, 5.0, 9, 14.6)
+            shape(9, 5.0, 3.0, 3.6, 3.0, 13.2, 9, 14.6)
+            shape(9, 5.0, 15.0, 3.6, 15.0, 13.2, 9, 14.6)
+        elif key == "accuracy":                    # target
+            oval(2.8, 2.8, 15.2, 15.2)
+            oval(6.4, 6.4, 11.6, 11.6, width=1.2)
+            oval(8.2, 8.2, 9.8, 9.8, width=0, fill=color)
+        elif key == "general":                     # sliders
+            for y, knob in ((5.4, 11.4), (9.0, 6.6), (12.6, 10.2)):
+                line(3.0, y, 15.0, y, width=1.2)
+                oval(knob - 1.7, y - 1.7, knob + 1.7, y + 1.7,
+                     width=0, fill=color)
+        elif key == "dictation":                   # microphone
+            icon.create_oval(6.8, 2.6, 11.2, 10.0, outline=color,
+                             width=weight)
+            icon.create_arc(4.4, 5.0, 13.6, 13.4, start=180, extent=180,
+                            style=tk.ARC, outline=color, width=weight)
+            line(9, 11.6, 9, 14.4)
+            line(6.4, 15.2, 11.6, 15.2)
+        elif key == "audio":                       # levels
+            for x, height in ((3.4, 5), (6.2, 11), (9.0, 15),
+                              (11.8, 8), (14.6, 4)):
+                line(x, 9 - height / 2, x, 9 + height / 2, width=1.5)
+        elif key == "appearance":                  # day and night
+            oval(3, 3, 15, 15)
+            icon.create_arc(3, 3, 15, 15, start=90, extent=180,
+                            style=tk.PIESLICE, fill=color, outline="")
+        elif key == "privacy":                     # shield
+            shape(9, 2.4, 14.8, 5.2, 13.9, 11.6, 9, 15.6,
+                  4.1, 11.6, 3.2, 5.2)
+            oval(7.8, 7.0, 10.2, 9.4, width=0, fill=color)
+            line(9, 9.0, 9, 11.4, width=1.6)
+        elif key == "files":                       # folder
+            shape(2.8, 14.4, 2.8, 4.6, 7.4, 4.6, 8.9, 6.8,
+                  15.2, 6.8, 15.2, 14.4)
+        else:                                      # statistics
+            line(3.0, 15.0, 15.0, 15.0, width=1.2)
+            for x, top in ((4.6, 10.4), (8.2, 6.2), (11.8, 8.6)):
+                icon.create_rectangle(x, top, x + 2.6, 15.0,
+                                      outline=color, width=1.2)
         return icon
 
     def _on_canvas_configure(self, event):
