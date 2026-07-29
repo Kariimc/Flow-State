@@ -2,18 +2,26 @@
 
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
 Hold or tap a hotkey, speak, and the text is inserted into the captured target
-window. No audio leaves the machine. The app uses three production modules:
+window. No audio leaves the machine. The app uses four production modules:
 `flow.py` for capture/delivery, `flow_features.py` for durable data and text
-features, and `flow_hub.py` for the standard-library Tk UI.
+features, `flow_pill.py` for the floating pill's art and waveform styles, and
+`flow_hub.py` for the standard-library Tk UI.
 
-Status: candidate branch `fix/waveform-text-transition` is ready for fresh merge
-approval. It makes waveform and rendered text mutually exclusive pill phases,
-uses a generation-bound timeout so stale phrases cannot hide newer text, and
-restores the waveform from a flat baseline. Appearance now previews the real
-Desktop/Hub and tray icon assets. All 122 tests passed in 83.810s, including 20
-native Tk tests; all eight Python/test/benchmark files compile; browser review
-confirmed both visual states and clean consoles. PID 23372 is still the previous
-merged `main` build until approval, merge, and a controlled IPC restart.
+Status: shipped on `main`. The floating pill is the shipped brand art rebuilt
+at bar size instead of a drawn stand-in, six waveform styles ship behind a new
+Appearance setting, the badge carries a holofoil F and an obsidian crystal with
+a red ring while the microphone is open, the Hub is retuned with a redrawn icon
+family, and `assets/build_assets.py` no longer leaves export checkerboard in
+`pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
+`waveform.png`. 155 tests pass, including 23 native Tk Hub tests and 24 new
+`test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
+
+Verified off Windows under Xvfb by photographing the real `Overlay` and the
+real Hub in both themes across all six styles, plus the resting pill and the
+rounded cards. **The first Windows launch is still owed**: layered-window
+transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
+elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
+there. Merged on Kariim's explicit approval ahead of that run.
 
 Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.png`,
 `flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added
@@ -42,9 +50,10 @@ Use it: hold or tap **Ctrl+Win**, speak, release. Text appears at your cursor.
 - **Ctrl+Win+Shift+Space** = pause or resume the same continuous session.
 - **Esc twice** quickly = quit.
 
-The desktop shortcut opens the **Hub**. Its navigation is History, Recovery,
-Delivery queue, Dictionary, Accuracy, General, Dictation, Audio & mic, Appearance,
-Privacy, Files & meetings, and Statistics. The app also lives in the system
+The desktop shortcut opens the **Hub**. Its navigation is General, Delivery
+queue, History, Dictionary, Dictation, Accuracy, Audio & mic, Appearance,
+Files & meetings, Statistics, Recovery, and Privacy - ordered by how often a
+page is opened rather than by kind. The app also lives in the system
 tray and can start with Windows when the Hub's autostart setting is enabled.
 
 ---
@@ -131,8 +140,11 @@ VAD-auto-stop can't both transcribe the same recording.
 | Hold / tap / continuous / pause logic | `on_key_down/up`, `toggle_continuous`, `toggle_pause` |
 | Focus/typing guards and delivery | `protect_delivery`, `deliver_text` |
 | Clipboard Shield, scoped undo/redo | `inject`, `undo_last_insertion`, `redo_last_insertion` |
-| Waveform overlay (6 octave curves) | `Overlay` |
+| Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
+| Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
+| Sidebar icon family | `flow_hub.Hub._nav_icon` |
+| Hub layout scale (sidebar, padding, type, graph paper) | `flow_hub` module constants |
 | Autostart + single instance + desktop/tray icons | `set_autostart`, `ipc_server/send`, `make_icon` |
 | Settings persistence | `load_settings`, `save_settings`, `settings.json` |
 
@@ -143,12 +155,33 @@ VAD-auto-stop can't both transcribe the same recording.
 Defaults live in the config block at the top of `flow.py`. `settings.json`
 (written by the Hub settings pages) overrides them through `load_settings()`.
 `TWEAKABLE` covers the six shortcuts, engine/injection, cleanup/profile,
-microphone and cues, audio/history retention, correction approval mode, theme, and startup Hub behavior.
+microphone and cues, audio/history retention, correction approval mode, theme,
+pill waveform style, idle rest behaviour, and startup Hub behavior.
 The Hub marks changes that need a restart; use-time values apply immediately.
 
 ---
 
 ## 5. Design system
+
+**Hub layout** is a block of module constants in `flow_hub.py` - `SIDEBAR_W`,
+`PAGE_PAD`, `SECTION_GAP`, `ROW_PAD`, `TYPE_SCALE`, `GRID_STEP` - applied
+through `_f()` for fonts and `_pad()` for spacing. They exist because the
+layout workbench tunes exactly these, and sixty scattered font tuples is not
+something to re-hunt each round. `TYPE_SCALE` multiplies every font size in the
+Hub; nothing should build a font tuple by hand.
+
+The sidebar has no "SETTINGS" divider any more. `NAV` is ordered by how often a
+page is opened rather than by kind, which interleaves settings pages with
+content pages and leaves no line to draw between them.
+
+Section cards are rounded (`SECTION_RADIUS`), which a `tk.Frame` cannot do on
+its own. `_section()` packs the content into a plain frame and `_card()` draws
+the card beneath it on a canvas: paper fill, rounded outline, via
+`_round_rect()` - a smoothed polygon with doubled corner points, since a Tk
+canvas has no rounded-rectangle primitive. The card can be opaque because the
+page behind it is the same flat paper; the graph rules are separate 1px
+widgets stacked below the sections, so a square section was already covering
+them. Only the border changes shape.
 
 Palette is deliberate — no violet, no generic blue gradients, no vibe-coded
 look. It is the "Aural Imbalance" reference artwork: warm ink on paper.
@@ -158,22 +191,122 @@ INK       #26231d   PAPER    #f8f5ee   HAIRLINE #e3dccb
 VERMILION #c8371e   AMBER    #e8912a   TEAL     #1f7f93
 ```
 
-**Waveform**: a 190×26 paper-white pill with graph-paper hairlines and six thin
-ink curves. Each curve is one octave of your voice (80 Hz–5 k Hz, `SPEC_BANDS`),
-so speaking lights up the whole "chord" — bass swells the slow vermilion wave,
-sibilants ripple the fast teal ones. Quiet high octaves are boosted with a sqrt
-so all six stay visible. Drawn once at init; the animation only calls
-`canvas.coords()` on existing items (rebuilding every frame is what made an
-earlier version choppy). ~33 fps via `after(30, ...)`. The pill fades out after
-`IDLE_FADE` seconds and never steals keyboard focus (WS_EX_NOACTIVATE).
+**The pill** is a 125×18 bar built from the shipped brand art, not a redraw of
+it. `flow_pill.build_pill_image()` rebuilds `assets/pill-light.png` /
+`pill-dark.png` at bar size in three parts — the left cap with the F badge and
+the right cap keep the art's own proportions, and the flat middle between them
+is stretched from one clean column — so the caps stay circular and the bezel an
+even thickness at any width. The art's *painted* waveform is flattened away
+first, row by row, leaving the artwork's own paper and grid for the live
+waveform to draw on. Alpha is 1-bit by the time it reaches the screen (a
+layered window keyed on one colour), so the pill is composited onto the key
+with a hard cut rather than blended into a magenta fringe. Missing art or a
+missing Pillow falls back to `Overlay._draw_vector_pill()`.
+
+Recording state lives on a ring around the F badge: the art owns the badge, so
+recolouring a ring keeps the brand mark and still reads at a glance. The ring
+is `VERMILION` while the microphone is open - recording or continuous - and
+nothing else in the app uses that red, so it keeps meaning exactly that.
+
+The badge's F is **holofoil** (`_holofoil`). The F and its diamond are the only
+blue things inside the badge, so `blue - red` isolates them without touching the
+bezel or the paper. Their shading is kept and only the hue is replaced, swept
+diagonally so it reads as one sheet of foil catching the light rather than a
+rainbow painted on, with saturation following the midtones so highlights stay
+near white. It runs on the full-resolution art before the rebuild, so the
+downscale averages the bands into a soft iridescence at bar size.
+`HOLO_BLEND = 0` ships the plain chrome F.
+
+The crystal on the F's shoulder is **obsidian** (`_obsidian`). It is masked by
+shape (`GEM_POLY`), not by colour: the crystal's pale facets and the badge's
+cream paper overlap in every channel, and only the outline tells them apart.
+The polygon is drawn loose so it contains the crystal's soft edge, which means
+it also clips a slice of the badge's bevel - the crystal is cool and the bevel
+is warm, and that is what separates them. Volcanic glass is near-opaque, so
+almost all of its detail is specular: the body is crushed to a hair above
+black with a cool cast and the facets are relit from the crystal's own
+highlights, which keeps the conchoidal fracture readable instead of leaving a
+silhouette. It is excluded from the holofoil pass - foil and glass are
+different materials.
+
+Both effects run at art resolution, where the crystal is about 90px. At bar
+size it is three pixels: a dark glint beside the F, which is all it can be. It
+replaced the drawn microphone glyph, which had nowhere to sit once the art
+arrived.
+
+The waveform spans the paper — from where the F badge stops blocking it to the
+paper's far edge — so it reads as one continuous trace rather than a short dash
+floating in the middle. That end is round, and a Tk canvas has no clip path, so
+`Panel.reach(x)` tapers the amplitude into the stadium instead of a hard cut:
+the trace settles into the cap rather than being sliced by it. Every style
+multiplies by it. Two constants that used to be one:
+
+- `PANEL_BOX` is what the paper *measures* on the art, and `_flatten_panel`
+  erases exactly that much — so it is not a styling knob.
+- `WAVE_BAND` is how much of that paper the waveform may use, and is.
+
+**Idle rest** (`IDLE_REST`): after `IDLE_FADE` seconds the pill shrinks to the
+F rather than fading away — `rest_size()` picks the narrowest width that still
+keeps both caps, and `Overlay._set_size()` rebuilds the pill at it. The resting
+pill stays on screen and stays draggable; any state change or new phrase wakes
+it back to full width. Set `IDLE_REST = "fade"` for the original behaviour.
+
+**Waveform styles**: six, in `flow_pill.STYLES`, chosen in Appearance and saved
+as `WAVE_STYLE`. All six read the same six octave bands (80 Hz–5 kHz,
+`SPEC_BANDS`); they differ only in how they draw them.
+
+| Style | Reads as |
+|---|---|
+| `curves` (default) | Six thin ink curves, one per octave — Flow State's signature |
+| `bars` | Classic level equaliser, coloured left to right as a spectrum |
+| `trace` | One ink line for the whole voice; the calmest |
+| `ribbon` | Filled band swelling around the centre line |
+| `dots` | Plotted point pairs mirrored about the centre |
+| `pulse` | One breathing capsule, no travelling motion at all |
+
+Each octave leaves the panel at its own point, so the bundle thins into the
+cap instead of six curves piling onto one blunt end, and there are no endpoint
+markers: when the trace ran out mid-panel a plotted square read as a
+measurement, but against the rounded end it read as the trace being cut off.
+Bars and dots taper away with `reach()` for the same reason.
+
+Each style creates its canvas items once in `build()` and only moves
+coordinates in `apply()` — rebuilding items every frame is what made an earlier
+version choppy. ~33 fps via `after(30, ...)`. Styles that draw in a single
+colour flip ink with the theme, or they vanish into the dark panel. Quiet high
+octaves are boosted with a sqrt so the whole chord stays visible. The pill
+rests after `IDLE_FADE` seconds and never steals keyboard focus
+(WS_EX_NOACTIVATE).
+
+Saving Appearance restyles the *live* pill through the overlay's own event
+queue (`("appearance", {...})`), so style and theme apply without a restart.
 
 **Brand art** (`assets/`): the shipped source art lives in `assets/` as the
 committed brand source of truth — the diamond-topped chrome **F** wordmark, the
 desktop app icon (graph-paper waveform on a dark rounded square), the tray
 crystal, the light/dark pills, and the standalone waveform. Each was exported as
 a JPEG with a baked-in transparency checkerboard; `assets/build_assets.py` keys
-that out to real alpha (colour-key for isolated subjects, shape mask for the
-framed icon/pills) and writes the clean transparent PNGs alongside the sources.
+that out to real alpha and writes the clean transparent PNGs alongside the
+sources. Three routes, because one does not fit all of them:
+
+- **Luminance key** (tray crystal, F wordmark): drop the border-connected
+  checker, which is low-saturation at two gray shades.
+- **Chroma key** (waveform): its curves are the only saturated thing in frame,
+  while the checker, the loops the curves enclose, and the soft white glow
+  smeared over the checker are all gray. A luminance key used to bite chunks
+  out of the strokes wherever one desaturated.
+- **Shape mask** (desktop icon, both pills): their bodies share the checker's
+  colour, so no key can find them. All three are masked to *measured* outer
+  bounds (`MEASURED_BOUNDS`) rather than a detected box — each is drawn with a
+  soft drop shadow that reads as subject, so a detected box runs larger than
+  the art and the mask cuts through open background. That is exactly what
+  shipped before: a band of bare checkerboard along the bottom of both pills,
+  and down the left and bottom edges of the desktop icon. The dark pill is
+  worse still — its checkerboard is vignetted and its two shades differ by
+  about four luminance levels, below the noise floor of any keying or
+  periodicity fit. Each box was measured off an averaged luminance profile
+  across the middle of every edge, taking the hard step from background to
+  body rather than the gradual shadow ramp before it.
 
 **Icons**: `models/flow.ico` (desktop/Hub) and `models/flow-tray.ico` (tray) are
 built at startup from `assets/flow-icon.png` and `assets/flow-tray.png` by
@@ -186,11 +319,12 @@ icons as a fallback. The `.ico` files stay generated (gitignored) under
 (`flow_hub.Hub`), loaded from the pre-sized `assets/flow-wordmark-72.png`
 (Tk's `PhotoImage` cannot scale). Absent art falls back to the text titles.
 
-**Overlay pill** (`Overlay`): still the live, voice-reactive vector pill — six
-octave curves animated per frame, not a static image. The `assets/pill-*.png`
-and `assets/waveform.png` art is committed for brand use but intentionally does
-not replace the reactive overlay (a 190×26 static bitmap would drop the live
-waveform, the app's signature; see build notes).
+**Overlay pill** (`Overlay` + `flow_pill`): the pill *body* is now the shipped
+`assets/pill-*.png` art, rebuilt at bar size; the waveform on top of it is
+still live and voice-reactive, animated per frame. The art is never used as a
+flat 125×18 bitmap — squashing a 2.7:1 stadium into a 7:1 bar, or letting its
+painted curves sit under the live ones, is what kept it out of the overlay
+before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
 ---
 
@@ -271,9 +405,18 @@ Future ideas require a new decision rather than silent implementation:
 Committed:
 - `flow.py` — capture, engines, overlay, delivery, tray, and runtime wiring.
 - `flow_features.py` — text transforms and durable History/Recovery/Delivery stores.
+- `flow_pill.py` — the floating pill's brand art and its six waveform styles,
+  shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
-- `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py` — 97 tests.
+- `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
+  `test_flow_pill.py` — 155 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
+- `tools/workbench/` — the layout workbench: a self-contained page that ports
+  `flow_pill.py`'s geometry and all six styles to canvas so the pill and the
+  Hub can be tuned against the real renderer, plus `sync_baseline.py`, which
+  regenerates its baseline from the source and stamps it. Run the sync after
+  applying a round of changes; every export repeats the stamp it came from, so
+  a stale page is obvious instead of silently re-reporting applied values.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.
 - `setup.ps1` — creates the venv and downloads models.

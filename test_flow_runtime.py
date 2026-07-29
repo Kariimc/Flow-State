@@ -1,5 +1,8 @@
+import os
+import queue
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +13,7 @@ import numpy as np
 import benchmark_flow
 import flow
 import flow_hub
+import flow_pill
 
 
 class ImmediateThread:
@@ -468,6 +472,7 @@ class DeliveryTests(unittest.TestCase):
         overlay.tips = ["tip-1", "tip-2"]
         overlay.amps = [3.0, 2.0]
         overlay.partial_generation = 0
+        overlay.resting = False
         overlay._redraw_curves = mock.Mock()
 
         overlay._show_partial("first phrase", duration=100)
@@ -496,6 +501,158 @@ class DeliveryTests(unittest.TestCase):
                 overlay.canvas.itemconfigure.call_args_list,
             )
         self.assertEqual(overlay.amps, [0.0, 0.0])
+
+    def test_every_shipped_waveform_style_is_a_saveable_setting(self):
+        self.assertIn("WAVE_STYLE", flow.TWEAKABLE)
+        self.assertIn(flow.WAVE_STYLE, flow_pill.STYLE_KEYS)
+        self.assertGreater(len(flow_pill.STYLE_KEYS), 1)
+
+    def test_overlay_hands_levels_to_the_selected_style_rather_than_redrawing(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.wave = mock.Mock()
+        overlay.amps = [1.0, 2.0]
+        overlay.phases = [0.3, 0.4]
+
+        overlay._redraw_curves()
+
+        overlay.wave.apply.assert_called_once_with([1.0, 2.0], [0.3, 0.4])
+
+    def test_saving_appearance_restyles_the_live_pill_without_a_restart(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.root = mock.Mock()
+        overlay.hub = None
+        overlay.state = None
+        overlay._restyle = mock.Mock()
+        overlay._show_partial = mock.Mock()
+        overlay._show = mock.Mock()
+        overlay._hide_partial = mock.Mock()
+        payload = {"wave_style": "bars", "theme": "dark"}
+
+        with mock.patch.object(
+            flow, "ui_events", queue.Queue()
+        ) as events:
+            events.put(("appearance", payload))
+            overlay._poll()
+
+        overlay._restyle.assert_called_once_with(wave_style="bars", theme="dark")
+
+    def test_restyle_rebuilds_the_pill_at_whatever_size_it_is_wearing(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.theme = "light"
+        overlay.wave_style = "curves"
+        overlay.state = "recording"
+        overlay.resting = False
+        overlay.rest_w, overlay.rest_h = 30, 14
+        overlay._set_size = mock.Mock()
+
+        overlay._restyle(wave_style="ribbon", theme="light")
+        self.assertEqual(overlay.wave_style, "ribbon")
+        overlay._set_size.assert_called_once_with(
+            flow.Overlay.W, flow.Overlay.H)
+
+        overlay.resting = True
+        overlay._set_size.reset_mock()
+        overlay._restyle(wave_style="bars")
+        overlay._set_size.assert_called_once_with(30, 14)
+
+    def test_idle_rest_minimizes_to_the_badge_instead_of_fading(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.state = "idle"
+        overlay.fading = False
+        overlay.resting = False
+        overlay.phase = 0.0
+        overlay.amps = [0.0] * flow.SPEC_BANDS
+        overlay.phases = [0.0] * flow.SPEC_BANDS
+        overlay.panel = flow_pill.pill_layout(flow.Overlay.W, flow.Overlay.H)[0]
+        # long past the threshold; not 0.0, which reads as "never idle"
+        overlay.idle_since = time.time() - (flow.IDLE_FADE + 60)
+        overlay.root = mock.Mock()
+        overlay._redraw_curves = mock.Mock()
+        overlay._enter_rest = mock.Mock()
+        overlay._fade_step = mock.Mock()
+
+        with mock.patch.object(flow, "IDLE_REST", "minimize"):
+            overlay._animate()
+        overlay._enter_rest.assert_called_once_with()
+        overlay._fade_step.assert_not_called()
+
+        overlay._enter_rest.reset_mock()
+        with mock.patch.object(flow, "IDLE_REST", "fade"):
+            overlay._animate()
+        overlay._fade_step.assert_called_once_with(1.0)
+        overlay._enter_rest.assert_not_called()
+
+    def test_a_new_phrase_wakes_the_resting_pill(self):
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.root = mock.Mock()
+        overlay.partial_font = mock.Mock()
+        overlay.partial_font.measure.side_effect = lambda v: len(v) * 8
+        overlay.partial_max_width = 160
+        overlay.partial_text = "partial-text"
+        overlay.partial_bg = "partial-bg"
+        overlay.curves = []
+        overlay.tips = []
+        overlay.partial_generation = 0
+        overlay.resting = True
+        overlay._leave_rest = mock.Mock()
+
+        overlay._show_partial("hello")
+
+        overlay._leave_rest.assert_called_once_with()
+
+    def test_only_a_live_microphone_turns_the_badge_ring_red(self):
+        dots = flow.Overlay.DOTS
+        self.assertEqual(dots["recording"], flow.VERMILION)
+        self.assertEqual(dots["continuous"], flow.VERMILION)
+        for state in ("idle", "paused", "transcribing", "loading"):
+            with self.subTest(state=state):
+                self.assertNotEqual(dots[state], flow.VERMILION)
+
+    def test_the_holofoil_only_touches_the_badge(self):
+        """The foil keys off blue-versus-red inside the badge circle, so it
+        must not reach the bezel, the paper, or the waveform behind it."""
+        import numpy as np
+
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                flow_pill._IMAGE_CACHE.clear()
+                plain = flow_pill.HOLO_BLEND
+                try:
+                    flow_pill.HOLO_BLEND = 0
+                    before = np.asarray(flow_pill.build_pill_image(
+                        400, 56, theme, assets)).astype(int)
+                    flow_pill._IMAGE_CACHE.clear()
+                    flow_pill.HOLO_BLEND = plain
+                    after = np.asarray(flow_pill.build_pill_image(
+                        400, 56, theme, assets)).astype(int)
+                finally:
+                    flow_pill.HOLO_BLEND = plain
+                    flow_pill._IMAGE_CACHE.clear()
+                changed = np.abs(before - after).sum(axis=2) > 6
+                self.assertTrue(changed.any(), "no foil applied")
+                ys, xs = np.where(changed)
+                _panel, badge = flow_pill.pill_layout(400, 56)
+                reach = np.hypot(xs - badge[0], ys - badge[1])
+                self.assertLessEqual(float(reach.max()), badge[2])
+
+    def test_the_resting_pill_is_only_wide_enough_for_the_badge(self):
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        w, h = flow_pill.rest_size(flow.Overlay.H * flow.REST_SCALE,
+                                   "light", assets)
+        self.assertLess(w, flow.Overlay.W / 2)
+        self.assertLess(h, flow.Overlay.H)
+        _panel, badge = flow_pill.pill_layout(w, h)
+        # the badge is the whole point of the resting pill, so it has to fit
+        # inside it with the caps still intact
+        self.assertGreater(badge[0] - badge[2], 0)
+        self.assertLess(badge[0] + badge[2], w)
+        self.assertGreater(2 * badge[2], h * 0.7)
 
     def test_delivery_precedes_history_and_survives_history_failure(self):
         calls = []
@@ -1737,6 +1894,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
             "sound_var": True,
             "save_audio_var": True,
             "theme_var": "light",
+            "wave_style_var": flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
             "open_hub_var": False,
             "autostart_var": False,
         }.items():

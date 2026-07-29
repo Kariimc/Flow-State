@@ -28,8 +28,10 @@ file transcription, and statistics.
    - **Tap Ctrl+Win**: speak, then let silence stop it.
    - **Ctrl+Win+Space**: start or stop continuous dictation.
    - **Ctrl+Win+Shift+Space**: pause or resume that continuous session.
-5. The slim floating pill shows recording/transcribing state. Drag it to move
-   it; Flow State remembers the position.
+5. The slim floating pill shows recording/transcribing state as a coloured
+   ring around its F badge, and draws your voice beside it. Drag it to move
+   it; Flow State remembers the position. Pick one of six waveform styles
+   under **Appearance** in the Hub.
 6. Use the tray icon near the clock to open the Hub, restart, or quit.
 
 To quit, press **Esc** twice quickly, use the tray menu, or close the console
@@ -154,7 +156,7 @@ capture is available when Windows exposes a Stereo Mix input device.
 
 ## Performance Check
 
-The current suite contains 122 tests, including 20 native Tk page/button
+The current suite contains 155 tests, including 23 native Tk page/button
 tests. Run it in one process before and after a code change:
 
 ```powershell

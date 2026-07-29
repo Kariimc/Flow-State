@@ -1,3 +1,4 @@
+import queue
 import tempfile
 import tkinter as tk
 import unittest
@@ -6,7 +7,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import flow
-from flow_hub import Hub
+import flow_pill
+from flow_hub import Hub, PillPreview
 
 
 def cancel_tk_callbacks(root, owner):
@@ -246,6 +248,55 @@ class HubControlTests(unittest.TestCase):
         self.assertIn("Desktop + Hub", labels)
         self.assertIn("Tray", labels)
         self.assertEqual(len(self.hub._appearance_images), 2)
+
+    def test_appearance_offers_every_waveform_style_and_previews_the_real_pill(self):
+        self.hub.show_page("appearance")
+        self.root.update_idletasks()
+        menus = []
+        previews = []
+        pending = [self.hub.page]
+        while pending:
+            widget = pending.pop()
+            pending.extend(widget.winfo_children())
+            if isinstance(widget, tk.OptionMenu):
+                menu = widget["menu"]
+                menus.append([
+                    menu.entrycget(i, "label")
+                    for i in range(menu.index("end") + 1)
+                ])
+            if isinstance(widget, PillPreview):
+                previews.append(widget)
+
+        self.assertIn(list(flow_pill.STYLE_LABELS), menus)
+        self.assertEqual(len(previews), 1)
+        # the preview is the shipped art, not a redraw of it
+        self.assertIsNotNone(previews[0].photo)
+        self.assertIsNotNone(previews[0].wave)
+
+    def test_saving_appearance_persists_the_style_and_reaches_the_live_pill(self):
+        self.hub.show_page("appearance")
+        self.root.update_idletasks()
+        self.hub.wave_style_var.set(flow_pill.KEY_TO_LABEL["ribbon"])
+        events = queue.Queue()
+        with mock.patch.object(flow, "ui_events", events):
+            self.hub.save_settings()
+
+        saved = flow.save_settings.call_args.args[0]
+        self.assertEqual(saved["WAVE_STYLE"], "ribbon")
+        self.assertEqual(
+            events.get_nowait(),
+            ("appearance", {"wave_style": "ribbon", "theme": saved["THEME"]}),
+        )
+
+    def test_a_settings_file_naming_an_unknown_style_still_shows_a_waveform(self):
+        with mock.patch.object(flow, "WAVE_STYLE", "spectrogram"):
+            hub = Hub(self.root, flow)
+            self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
+            self.addCleanup(hub.top.destroy)
+        self.assertEqual(
+            hub.wave_style_var.get(),
+            flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
+        )
 
     def test_history_correction_creates_reviewable_pair_without_overwriting_final(self):
         flow.HISTORY.records = [{

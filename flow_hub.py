@@ -6,6 +6,7 @@ existing single-process microphone and settings state without circular imports.
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -17,6 +18,8 @@ from tkinter import filedialog, messagebox
 import numpy as np
 import pyperclip
 from PIL import Image, ImageTk
+
+import flow_pill
 
 
 LIGHT = {
@@ -48,6 +51,53 @@ DARK = {
     "danger": "#ff7669",
     "track": "#4a5149",
 }
+
+
+# ---------------------------------------------------------------- layout
+# Tuned in the layout workbench. Kept together and applied through `_f()` and
+# the `_pad` helpers so the next round is one edit per number rather than a
+# hunt through sixty font tuples.
+SIDEBAR_W = 170        # px
+PAGE_PAD = 0.60        # scales the page's outer padding
+SECTION_GAP = 0.70     # scales the gap between section cards
+ROW_PAD = 0.70         # scales a row's vertical padding
+TYPE_SCALE = 0.82      # scales every font size
+GRID_STEP = 13         # graph-paper spacing, px
+GRID_MAJOR = GRID_STEP * 5   # every fifth line is drawn in the major colour
+SECTION_RADIUS = 8     # section card corner, px (0 for square)
+SECTION_INSET = 2      # gap between the card's edge and its content
+
+
+def _round_rect(canvas, x0, y0, x1, y1, r, steps=8, **kw):
+    """A rounded rectangle on a Tk canvas, which has no such primitive.
+
+    The corner arcs are generated point by point rather than left to
+    `smooth=True`. Tk's smoothing is a B-spline, so it only passes through the
+    midpoints between control points: a corner asked for at radius r comes out
+    at about r/2, and the straight edges bow outward at every control point.
+    Walking the quarter-circles gives the radius that was asked for and leaves
+    the edges straight."""
+    r = max(0.0, min(r, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+    if r <= 0:
+        return canvas.create_polygon([x0, y0, x1, y0, x1, y1, x0, y1], **kw)
+    # centre and start angle of each corner, clockwise in screen coordinates
+    corners = ((x0 + r, y0 + r, 180.0), (x1 - r, y0 + r, 270.0),
+               (x1 - r, y1 - r, 0.0), (x0 + r, y1 - r, 90.0))
+    points = []
+    for cx, cy, start in corners:
+        for step in range(steps + 1):
+            angle = math.radians(start + 90.0 * step / steps)
+            points += [cx + r * math.cos(angle), cy + r * math.sin(angle)]
+    return canvas.create_polygon(points, **kw)
+
+
+def _f(family, size, *style):
+    """A font tuple at the Hub's type scale."""
+    return (family, max(6, int(round(size * TYPE_SCALE)))) + style
+
+
+def _pad(value, scale):
+    return max(1, int(round(value * scale)))
 
 
 CORRECTION_MODE_LABELS = {
@@ -91,20 +141,115 @@ class Switch(tk.Canvas):
         self.create_oval(cx - 9, 4, cx + 9, 22, fill=knob, outline="", width=0)
 
 
+class PillPreview(tk.Canvas):
+    """The floating pill, rendered by `flow_pill` exactly as the overlay does.
+
+    The Hub background is opaque, so the pill is composited onto this
+    canvas's own colour rather than the overlay's transparency key - the
+    preview would otherwise be ringed in magenta. Levels are canned: the
+    preview shows how a style moves, not what the microphone hears."""
+
+    STEP_MS = 45
+
+    def __init__(self, parent, theme_var, style_var, app, colors):
+        # The overlay owns the pill's size; the preview follows it rather
+        # than carrying its own copy that can drift.
+        overlay = getattr(app, "Overlay", None)
+        self.W = getattr(overlay, "W", 125)
+        self.H = getattr(overlay, "H", 18)
+        super().__init__(parent, width=self.W, height=self.H + 2,
+                         bg=colors["paper"], highlightthickness=0)
+        self.theme_var = theme_var
+        self.style_var = style_var
+        self.app = app
+        self.colors = colors
+        self.panel, self.badge = flow_pill.pill_layout(self.W, self.H)
+        self.bands = getattr(app, "SPEC_BANDS", 6)
+        self.amps = [1.0] * self.bands
+        self.phases = [i * 1.7 for i in range(self.bands)]
+        self.tick = 0.0
+        self.photo = None
+        self.wave = None
+        # Traces outlive the widget - switching pages destroys this canvas
+        # while the Appearance variables live on the Hub - so they are dropped
+        # the first time they fire for a canvas that is gone.
+        self._traces = [(var, var.trace_add("write", lambda *_: self.rebuild()))
+                        for var in (theme_var, style_var)]
+        self.rebuild()
+        self._schedule()
+
+    def _schedule(self):
+        # Scheduled on the window rather than on this canvas so the Hub owns
+        # the callback: the canvas is destroyed on every page change, and a
+        # timer whose owner has gone leaves a Tcl command behind.
+        self.winfo_toplevel().after(self.STEP_MS, self._animate)
+
+    def _release(self):
+        for var, name in self._traces:
+            try:
+                var.trace_remove("write", name)
+            except tk.TclError:
+                pass
+        self._traces = []
+
+    def rebuild(self):
+        if not self.winfo_exists():
+            self._release()
+            return
+        self.delete("all")
+        theme = flow_pill.theme_name(self.theme_var.get())
+        image = flow_pill.build_pill_image(
+            self.W, self.H, theme, self.app.ASSETS_DIR,
+            key=self.colors["paper"])
+        if image is not None:
+            # Mastered on the window, not on this canvas: a Tk image whose
+            # master is destroyed under it takes its Tcl command down twice.
+            self.photo = ImageTk.PhotoImage(image, master=self.winfo_toplevel())
+            self.create_image(0, 0, image=self.photo, anchor="nw")
+        for gx in flow_pill.grid_lines(self.panel):
+            self.create_line(gx, self.panel.y0 + 1, gx, self.panel.y1 - 1,
+                             fill=flow_pill.GRID[theme])
+        bx, by, br = self.badge
+        self.create_oval(bx - br, by - br, bx + br, by + br,
+                         outline=self.colors["brand"], width=1.2)
+        cls = flow_pill.style_class(
+            flow_pill.LABEL_TO_KEY.get(self.style_var.get(),
+                                       flow_pill.DEFAULT_STYLE))
+        self.wave = cls(self, self.panel, self.bands, theme)
+
+    def _animate(self):
+        if not self.winfo_exists():
+            self._release()
+            return
+        self.tick += 0.16
+        for i in range(self.bands):
+            swell = (1 + math.sin(self.tick * (0.7 + i * 0.19) + i)) / 2
+            self.amps[i] = 0.8 + swell * (self.panel.amp - 0.8)
+            self.phases[i] += 0.10 if i % 2 == 0 else -0.14
+        try:
+            self.wave.apply(self.amps, self.phases)
+        except tk.TclError:
+            return
+        self._schedule()
+
+
 class Hub:
+    # Ordered by how often a page is actually opened, not by kind. That is
+    # why there is no longer a "SETTINGS" divider: settings and content pages
+    # are interleaved, so there is no line to draw between them.
     NAV = [
-        ("history", "History"),
-        ("recovery", "Recovery"),
-        ("delivery", "Delivery queue"),
-        ("dictionary", "Dictionary"),
-        ("accuracy", "Accuracy"),
         ("general", "General"),
+        ("delivery", "Delivery queue"),
+        ("history", "History"),
+        ("dictionary", "Dictionary"),
         ("dictation", "Dictation"),
+        ("accuracy", "Accuracy"),
         ("audio", "Audio & mic"),
         ("appearance", "Appearance"),
-        ("privacy", "Privacy"),
         ("files", "Files & meetings"),
         ("stats", "Statistics"),
+        ("recovery", "Recovery"),
+        ("privacy", "Privacy"),
     ]
 
     def __init__(self, root, app):
@@ -157,6 +302,12 @@ class Hub:
         self.undo_hotkey_var = tk.StringVar(value=a.UNDO_HOTKEY)
         self.redo_hotkey_var = tk.StringVar(value=a.REDO_HOTKEY)
         self.theme_var = tk.StringVar(value=a.THEME)
+        self.wave_style_var = tk.StringVar(
+            value=flow_pill.KEY_TO_LABEL.get(
+                getattr(a, "WAVE_STYLE", flow_pill.DEFAULT_STYLE),
+                flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
+            )
+        )
         self.correction_mode_var = tk.StringVar(
             value=CORRECTION_MODE_LABELS.get(a.CORRECTION_MODE, "Always review")
         )
@@ -167,7 +318,7 @@ class Hub:
         self.top.configure(bg=c["bg"])
         self.shell = tk.Frame(self.top, bg=c["paper"])
         self.shell.pack(fill="both", expand=True, padx=14, pady=14)
-        self.sidebar = tk.Frame(self.shell, width=230, bg=c["paper2"])
+        self.sidebar = tk.Frame(self.shell, width=SIDEBAR_W, bg=c["paper2"])
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
         self.content = tk.Frame(self.shell, bg=c["paper"])
@@ -178,7 +329,7 @@ class Hub:
         tk.Label(
             brand,
             text="F",
-            font=("Bodoni MT Black", 31, "bold"),
+            font=_f("Bodoni MT Black", 31, "bold"),
             fg=c["brand"],
             bg=c["paper2"],
             width=1,
@@ -186,47 +337,42 @@ class Hub:
         name = tk.Frame(brand, bg=c["paper2"])
         name.pack(side="left", padx=(6, 0), pady=(2, 0))
         tk.Label(
-            name, text="Flow State", font=("Georgia", 13, "bold"),
+            name, text="Flow State", font=_f("Georgia", 13, "bold"),
             fg=c["text"], bg=c["paper2"],
         ).pack(anchor="w", pady=(0, 2))
         tk.Label(
-            name, text="LOCAL DICTATION", font=("Segoe UI Semibold", 8),
+            name, text="LOCAL DICTATION", font=_f("Segoe UI Semibold", 8),
             fg=c["muted"], bg=c["paper2"],
         ).pack(anchor="w")
 
         for _index, (key, label) in enumerate(self.NAV):
-            if key == "general":
-                tk.Label(
-                    self.sidebar, text="SETTINGS", font=("Segoe UI Semibold", 8),
-                    fg=c["muted"], bg=c["paper2"],
-                ).pack(fill="x", padx=18, pady=(14, 5))
             row = tk.Frame(self.sidebar, bg=c["paper2"], cursor="hand2")
             row.pack(fill="x", padx=9, pady=1)
             icon = self._nav_icon(row, key)
             icon.pack(side="left", padx=(9, 8), pady=7)
             text = tk.Label(
-                row, text=label, font=("Segoe UI", 10), anchor="w",
+                row, text=label, font=_f("Segoe UI", 10), anchor="w",
                 fg=c["text"], bg=c["paper2"], cursor="hand2",
             )
             text.pack(side="left", fill="x", expand=True, pady=7)
             widgets = [row, icon, text]
             if key == "recovery":
                 self.recovery_badge = tk.Label(
-                    row, text="", font=("Segoe UI Semibold", 8),
+                    row, text="", font=_f("Segoe UI Semibold", 8),
                     fg=c["paper"], bg=c["brand"], padx=6, pady=1,
                     cursor="hand2",
                 )
                 widgets.append(self.recovery_badge)
             elif key == "delivery":
                 self.delivery_badge = tk.Label(
-                    row, text="", font=("Segoe UI Semibold", 8),
+                    row, text="", font=_f("Segoe UI Semibold", 8),
                     fg=c["paper"], bg=c["brand"], padx=6, pady=1,
                     cursor="hand2",
                 )
                 widgets.append(self.delivery_badge)
             elif key == "accuracy":
                 self.accuracy_badge = tk.Label(
-                    row, text="", font=("Segoe UI Semibold", 8),
+                    row, text="", font=_f("Segoe UI Semibold", 8),
                     fg=c["paper"], bg=c["brand"], padx=6, pady=1,
                     cursor="hand2",
                 )
@@ -238,7 +384,7 @@ class Hub:
         self._update_delivery_badge()
         self._update_accuracy_badge()
         tk.Label(
-            self.sidebar, text="Flow State | offline", font=("Segoe UI", 8),
+            self.sidebar, text="Flow State | offline", font=_f("Segoe UI", 8),
             fg=c["muted"], bg=c["paper2"],
         ).pack(side="bottom", anchor="w", padx=18, pady=16)
 
@@ -261,17 +407,17 @@ class Hub:
         titles.pack(side="left", padx=(14, 28) if self._header_logo else 28,
                     pady=(17, 13))
         self.eyebrow = tk.Label(
-            titles, text="FLOW STATE", font=("Segoe UI Semibold", 8),
+            titles, text="FLOW STATE", font=_f("Segoe UI Semibold", 8),
             fg=c["muted"], bg=c["paper"],
         )
         self.eyebrow.pack(anchor="w")
         self.title = tk.Label(
-            titles, text="", font=("Georgia", 19, "bold"),
+            titles, text="", font=_f("Georgia", 19, "bold"),
             fg=c["text"], bg=c["paper"],
         )
         self.title.pack(anchor="w", pady=(2, 4))
         status = tk.Frame(self.header, bg=c["paper"])
-        status.pack(side="right", padx=28, pady=(0, 4))
+        status.pack(side="right", padx=_pad(28, PAGE_PAD), pady=(0, 4))
         self.status_dot = tk.Canvas(
             status, width=10, height=10, bg=c["paper"], highlightthickness=0,
         )
@@ -281,7 +427,7 @@ class Hub:
         self.status_dot.pack(side="left")
         self.status = tk.Label(
             status, text="Starting...", fg=c["brand"], bg=c["paper"],
-            font=("Segoe UI Semibold", 9),
+            font=_f("Segoe UI Semibold", 9),
         )
         self.status.pack(side="left", padx=(5, 0))
         self.set_runtime_status()
@@ -312,57 +458,84 @@ class Hub:
         )
 
     def _nav_icon(self, parent, key):
+        """The sidebar's glyph set.
+
+        One stroke weight, one optical box, round caps and joins - drawn as a
+        family rather than twelve one-off sketches. Nothing reaches the canvas
+        edge, so the icons sit on a common baseline with the labels."""
         c = self.colors
         icon = tk.Canvas(
             parent, width=18, height=18, bg=c["paper2"], highlightthickness=0,
         )
         color = c["muted"]
-        if key == "history":
-            icon.create_oval(3, 3, 15, 15, outline=color, width=1.5)
-            icon.create_line(9, 5, 9, 9, 12, 11, fill=color, width=1.5)
-        elif key == "recovery":
-            icon.create_oval(2, 2, 16, 16, outline=color, width=1.5)
-            icon.create_oval(6, 6, 12, 12, outline=color, width=1.2)
-            icon.create_line(4, 4, 7, 7, 11, 11, 14, 14, fill=color, width=1.2)
-            icon.create_line(14, 4, 11, 7, 7, 11, 4, 14, fill=color, width=1.2)
-        elif key == "delivery":
-            icon.create_polygon(2, 4, 16, 9, 2, 14, 5, 9,
-                                outline=color, fill="", width=1.4)
-        elif key == "dictionary":
-            icon.create_rectangle(2, 3, 8, 15, outline=color)
-            icon.create_rectangle(10, 3, 16, 15, outline=color)
-        elif key == "accuracy":
-            icon.create_oval(2, 2, 16, 16, outline=color, width=1.4)
-            icon.create_oval(6, 6, 12, 12, outline=color, width=1.2)
-            icon.create_line(9, 0, 9, 5, 9, 13, 9, 18, fill=color, width=1.2)
-            icon.create_line(0, 9, 5, 9, 13, 9, 18, 9, fill=color, width=1.2)
-        elif key == "general":
-            icon.create_oval(5, 5, 13, 13, outline=color, width=1.5)
-            icon.create_line(9, 1, 9, 5, 9, 13, 9, 17, fill=color)
-            icon.create_line(1, 9, 5, 9, 13, 9, 17, 9, fill=color)
-        elif key == "dictation":
-            icon.create_oval(6, 2, 12, 11, outline=color, width=1.5)
-            icon.create_arc(
-                3, 6, 15, 15, start=0, extent=-180,
-                style=tk.ARC, outline=color,
+        weight = 1.4
+
+        def line(*points, width=weight):
+            icon.create_line(*points, fill=color, width=width,
+                             capstyle="round", joinstyle="round")
+
+        def oval(x0, y0, x1, y1, width=weight, fill=""):
+            icon.create_oval(x0, y0, x1, y1, outline=color, width=width,
+                             fill=fill)
+
+        def shape(*points, width=weight, solid=False):
+            icon.create_polygon(
+                *points, fill=color if solid else "",
+                outline="" if solid else color,
+                width=0 if solid else width, joinstyle="round",
             )
-            icon.create_line(9, 14, 9, 17, fill=color)
-        elif key == "audio":
-            for x, height in ((3, 6), (6, 12), (9, 16), (12, 10), (15, 5)):
-                icon.create_line(x, 9 - height / 2, x, 9 + height / 2, fill=color)
-        elif key == "appearance":
-            icon.create_oval(2, 2, 16, 16, outline=color)
-            icon.create_oval(5, 5, 8, 8, fill=color, outline="")
-            icon.create_oval(10, 4, 13, 7, fill=color, outline="")
-        elif key == "privacy":
-            icon.create_polygon(9, 2, 15, 5, 14, 12, 9, 16, 4, 12, 3, 5,
-                                outline=color, fill="", width=1.5)
-        elif key == "files":
-            icon.create_rectangle(3, 5, 15, 15, outline=color)
-            icon.create_line(3, 5, 7, 2, 11, 5, fill=color)
-        else:
-            icon.create_line(3, 15, 3, 10, 7, 10, 7, 5, 11, 5, 11, 12,
-                             15, 12, 15, 2, fill=color, width=1.5)
+
+        if key == "history":                       # clock
+            oval(3, 3, 15, 15)
+            line(9, 5.6, 9, 9.2, 11.9, 10.9)
+        elif key == "recovery":                    # step back
+            icon.create_arc(3.8, 3.8, 14.2, 14.2, start=70, extent=270,
+                            style=tk.ARC, outline=color, width=weight)
+            shape(10.6, 1.2, 16.0, 4.0, 10.8, 7.0, solid=True)
+        elif key == "delivery":                    # paper plane
+            shape(2.6, 9.0, 15.6, 3.2, 10.2, 15.2, 8.4, 10.2)
+            line(2.6, 9.0, 8.4, 10.2)
+        elif key == "dictionary":                  # open book
+            line(9, 5.0, 9, 14.6)
+            shape(9, 5.0, 3.0, 3.6, 3.0, 13.2, 9, 14.6)
+            shape(9, 5.0, 15.0, 3.6, 15.0, 13.2, 9, 14.6)
+        elif key == "accuracy":                    # target
+            oval(2.8, 2.8, 15.2, 15.2)
+            oval(6.4, 6.4, 11.6, 11.6, width=1.2)
+            oval(8.2, 8.2, 9.8, 9.8, width=0, fill=color)
+        elif key == "general":                     # sliders
+            for y, knob in ((5.4, 11.4), (9.0, 6.6), (12.6, 10.2)):
+                line(3.0, y, 15.0, y, width=1.2)
+                oval(knob - 1.7, y - 1.7, knob + 1.7, y + 1.7,
+                     width=0, fill=color)
+        elif key == "dictation":                   # microphone
+            icon.create_oval(6.8, 2.6, 11.2, 10.0, outline=color,
+                             width=weight)
+            icon.create_arc(4.4, 5.0, 13.6, 13.4, start=180, extent=180,
+                            style=tk.ARC, outline=color, width=weight)
+            line(9, 11.6, 9, 14.4)
+            line(6.4, 15.2, 11.6, 15.2)
+        elif key == "audio":                       # levels
+            for x, height in ((3.4, 5), (6.2, 11), (9.0, 15),
+                              (11.8, 8), (14.6, 4)):
+                line(x, 9 - height / 2, x, 9 + height / 2, width=1.5)
+        elif key == "appearance":                  # day and night
+            oval(3, 3, 15, 15)
+            icon.create_arc(3, 3, 15, 15, start=90, extent=180,
+                            style=tk.PIESLICE, fill=color, outline="")
+        elif key == "privacy":                     # shield
+            shape(9, 2.4, 14.8, 5.2, 13.9, 11.6, 9, 15.6,
+                  4.1, 11.6, 3.2, 5.2)
+            oval(7.8, 7.0, 10.2, 9.4, width=0, fill=color)
+            line(9, 9.0, 9, 11.4, width=1.6)
+        elif key == "files":                       # folder
+            shape(2.8, 14.4, 2.8, 4.6, 7.4, 4.6, 8.9, 6.8,
+                  15.2, 6.8, 15.2, 14.4)
+        else:                                      # statistics
+            line(3.0, 15.0, 15.0, 15.0, width=1.2)
+            for x, top in ((4.6, 10.4), (8.2, 6.2), (11.8, 8.6)):
+                icon.create_rectangle(x, top, x + 2.6, 15.0,
+                                      outline=color, width=1.2)
         return icon
 
     def _on_canvas_configure(self, event):
@@ -373,11 +546,11 @@ class Hub:
     def _draw_grid(self, width, height):
         self.page_canvas.delete("grid")
         c = self.colors
-        for x in range(16, int(width), 16):
-            color = c["major"] if x % 80 == 0 else c["grid"]
+        for x in range(GRID_STEP, int(width), GRID_STEP):
+            color = c["major"] if x % GRID_MAJOR == 0 else c["grid"]
             self.page_canvas.create_line(x, 0, x, height, fill=color, tags="grid")
-        for y in range(16, int(height), 16):
-            color = c["major"] if y % 80 == 0 else c["grid"]
+        for y in range(GRID_STEP, int(height), GRID_STEP):
+            color = c["major"] if y % GRID_MAJOR == 0 else c["grid"]
             self.page_canvas.create_line(0, y, width, y, fill=color, tags="grid")
         self.page_canvas.tag_lower("grid")
 
@@ -397,27 +570,55 @@ class Hub:
                 scrollregion=self.page_canvas.bbox("all")
             ),
         )
-        for x in range(16, 880, 16):
-            color = self.colors["major"] if x % 80 == 0 else self.colors["grid"]
+        for x in range(GRID_STEP, 880, GRID_STEP):
+            color = (self.colors["major"] if x % GRID_MAJOR == 0
+                     else self.colors["grid"])
             tk.Frame(self.page, bg=color, width=1).place(x=x, y=0, relheight=1)
-        for y in range(16, 1500, 16):
-            color = self.colors["major"] if y % 80 == 0 else self.colors["grid"]
+        for y in range(GRID_STEP, 1500, GRID_STEP):
+            color = (self.colors["major"] if y % GRID_MAJOR == 0
+                     else self.colors["grid"])
             tk.Frame(self.page, bg=color, height=1).place(x=0, y=y, relwidth=1)
+
+    def _card(self, host):
+        """Draw a section's rounded card behind its content.
+
+        A `tk.Frame` has square corners and no way to round them, so the card
+        is a canvas underneath: paper fill, rounded outline. It can be opaque
+        because the page behind it is the same flat paper - the graph rules
+        are separate 1px widgets stacked below the sections, so a square
+        section was already covering them. Nothing is lost by filling the
+        corners; only the border changes shape."""
+        c = self.colors
+        card = tk.Canvas(host, bg=c["paper"], highlightthickness=0, bd=0)
+        card.place(x=0, y=0, relwidth=1, relheight=1)
+
+        def paint(_event=None):
+            card.delete("card")
+            w, h = host.winfo_width(), host.winfo_height()
+            if w < 4 or h < 4:
+                return
+            _round_rect(card, 0.5, 0.5, w - 1.5, h - 1.5, SECTION_RADIUS,
+                        fill=c["paper"], outline=c["border"], width=1,
+                        tags="card")
+
+        host.bind("<Configure>", paint, add="+")
+        return card
 
     def _section(self, title, note=""):
         c = self.colors
-        section = tk.Frame(
-            self.page, bg=c["paper"], highlightthickness=1,
-            highlightbackground=c["border"],
-        )
-        section.pack(fill="x", padx=28, pady=(0, 16))
+        holder = tk.Frame(self.page, bg=c["paper"])
+        holder.pack(fill="x", padx=_pad(28, PAGE_PAD),
+                    pady=(0, _pad(16, SECTION_GAP)))
+        self._card(holder)
+        section = tk.Frame(holder, bg=c["paper"])
+        section.pack(fill="x", padx=SECTION_INSET, pady=SECTION_INSET)
         tk.Label(
-            section, text=title, font=("Segoe UI Semibold", 11),
+            section, text=title, font=_f("Segoe UI Semibold", 11),
             fg=c["text"], bg=c["paper"],
         ).pack(anchor="w", padx=16, pady=(15, 4 if note else 12))
         if note:
             tk.Label(
-                section, text=note, font=("Segoe UI", 9),
+                section, text=note, font=_f("Segoe UI", 9),
                 fg=c["muted"], bg=c["paper"], anchor="w", justify="left",
             ).pack(fill="x", padx=16, pady=(0, 8))
         return section
@@ -425,16 +626,16 @@ class Hub:
     def _row(self, section, title, help_text="", control_factory=None):
         c = self.colors
         row = tk.Frame(section, bg=c["paper"])
-        row.pack(fill="x", padx=16, pady=8)
+        row.pack(fill="x", padx=_pad(16, PAGE_PAD), pady=_pad(8, ROW_PAD))
         copy = tk.Frame(row, bg=c["paper"])
         copy.pack(side="left", fill="x", expand=True)
         tk.Label(
-            copy, text=title, font=("Segoe UI Semibold", 9),
+            copy, text=title, font=_f("Segoe UI Semibold", 9),
             fg=c["text"], bg=c["paper"], anchor="w",
         ).pack(fill="x")
         if help_text:
             tk.Label(
-                copy, text=help_text, font=("Segoe UI", 8),
+                copy, text=help_text, font=_f("Segoe UI", 8),
                 fg=c["muted"], bg=c["paper"], anchor="w", justify="left",
                 wraplength=320,
             ).pack(fill="x", pady=(2, 0))
@@ -450,7 +651,7 @@ class Hub:
     def _entry(self, parent, variable, width=22):
         c = self.colors
         return tk.Entry(
-            parent, textvariable=variable, width=width, font=("Segoe UI", 9),
+            parent, textvariable=variable, width=width, font=_f("Segoe UI", 9),
             bg=c["paper2"], fg=c["text"], insertbackground=c["text"],
             relief="flat", highlightthickness=1,
             highlightbackground=c["border"], highlightcolor=c["brand"],
@@ -460,11 +661,11 @@ class Hub:
         c = self.colors
         menu = tk.OptionMenu(parent, variable, *choices)
         menu.configure(
-            width=width, anchor="w", font=("Segoe UI", 9), bg=c["paper2"],
+            width=width, anchor="w", font=_f("Segoe UI", 9), bg=c["paper2"],
             fg=c["text"], activebackground=c["border"], relief="flat",
             highlightthickness=1, highlightbackground=c["border"],
         )
-        menu["menu"].configure(bg=c["paper"], fg=c["text"], font=("Segoe UI", 9))
+        menu["menu"].configure(bg=c["paper"], fg=c["text"], font=_f("Segoe UI", 9))
         return menu
 
     def _button(self, parent, text, command, primary=False, danger=False):
@@ -472,7 +673,7 @@ class Hub:
         fg = c["paper"] if primary else c["danger"] if danger else c["text"]
         bg = c["brand"] if primary else c["paper2"]
         return tk.Button(
-            parent, text=text, command=command, font=("Segoe UI Semibold", 9),
+            parent, text=text, command=command, font=_f("Segoe UI Semibold", 9),
             fg=fg, bg=bg, activeforeground=fg, activebackground=bg,
             relief="flat", bd=0, padx=13, pady=7, cursor="hand2",
             highlightthickness=1, highlightbackground=c["border"],
@@ -480,9 +681,9 @@ class Hub:
 
     def _intro(self, text):
         tk.Label(
-            self.page, text=text, font=("Segoe UI", 10), fg=self.colors["muted"],
+            self.page, text=text, font=_f("Segoe UI", 10), fg=self.colors["muted"],
             bg=self.colors["paper"], anchor="w", justify="left", wraplength=650,
-        ).pack(fill="x", padx=28, pady=(22, 18))
+        ).pack(fill="x", padx=_pad(28, PAGE_PAD), pady=(22, 18))
 
     def show(self):
         self.show_current()
@@ -544,7 +745,8 @@ class Hub:
             fg = self.colors["brand"] if active else self.colors["text"]
             row.configure(bg=bg)
             icon.configure(bg=bg)
-            label.configure(bg=bg, fg=fg, font=("Segoe UI Semibold" if active else "Segoe UI", 10))
+            label.configure(bg=bg, fg=fg,
+                            font=_f("Segoe UI Semibold" if active else "Segoe UI", 10))
         title = dict(self.NAV)[key]
         if key == "delivery":
             eyebrow = "SAFE INSERTION"
@@ -584,7 +786,7 @@ class Hub:
         except (OSError, ValueError) as exc:
             section = self._section("Accuracy data could not be opened")
             tk.Label(
-                section, text=str(exc), font=("Segoe UI", 9),
+                section, text=str(exc), font=_f("Segoe UI", 9),
                 fg=self.colors["danger"], bg=self.colors["paper"],
             ).pack(anchor="w", padx=16, pady=(0, 14))
             return
@@ -606,7 +808,7 @@ class Hub:
             self._row(
                 summary, title, note,
                 lambda host, value=value: tk.Label(
-                    host, text=str(value), font=("Georgia", 14, "bold"),
+                    host, text=str(value), font=_f("Georgia", 14, "bold"),
                     fg=self.colors["brand"], bg=self.colors["paper"],
                 ),
             )
@@ -618,7 +820,7 @@ class Hub:
         if not pending:
             tk.Label(
                 review, text="No corrections are waiting for review.",
-                font=("Segoe UI", 9), fg=self.colors["muted"],
+                font=_f("Segoe UI", 9), fg=self.colors["muted"],
                 bg=self.colors["paper"],
             ).pack(anchor="w", padx=16, pady=(2, 14))
         for item in pending:
@@ -632,14 +834,14 @@ class Hub:
             tk.Label(
                 copy,
                 text=f"{item['spoken']}  ->  {item['replacement']}",
-                font=("Segoe UI Semibold", 10), fg=self.colors["text"],
+                font=_f("Segoe UI Semibold", 10), fg=self.colors["text"],
                 bg=self.colors["paper2"], anchor="w", justify="left",
                 wraplength=390,
             ).pack(fill="x")
             tk.Label(
                 copy,
                 text=f"Seen {int(item.get('matches', 1))} time(s)",
-                font=("Segoe UI", 8), fg=self.colors["muted"],
+                font=_f("Segoe UI", 8), fg=self.colors["muted"],
                 bg=self.colors["paper2"], anchor="w",
             ).pack(fill="x", pady=(3, 0))
             actions = tk.Frame(card, bg=self.colors["paper2"])
@@ -678,7 +880,7 @@ class Hub:
         else:
             lab_message = "Baseline ready. Candidate engines can now be compared without guessing."
         tk.Label(
-            lab, text=lab_message, font=("Segoe UI Semibold", 9),
+            lab, text=lab_message, font=_f("Segoe UI Semibold", 9),
             fg=self.colors["brand"], bg=self.colors["paper"],
             anchor="w", justify="left", wraplength=560,
         ).pack(fill="x", padx=16, pady=(4, 10))
@@ -850,30 +1052,52 @@ class Hub:
             except (OSError, tk.TclError):
                 tk.Label(
                     item, text="F", width=2,
-                    font=("Bodoni MT Black", 16, "bold"),
+                    font=_f("Bodoni MT Black", 16, "bold"),
                     fg=self.colors["brand"], bg=self.colors["paper"],
                 ).pack(side="left")
             tk.Label(
-                item, text=label, font=("Segoe UI Semibold", 8),
+                item, text=label, font=_f("Segoe UI Semibold", 8),
                 fg=self.colors["muted"], bg=self.colors["paper"],
             ).pack(side="left", padx=(6, 0))
         return frame
+
+    def _pill_preview(self, host):
+        """The real pill, drawn by the same code the overlay uses, animating
+        the selected style off a canned level pattern."""
+        preview = PillPreview(host, self.theme_var, self.wave_style_var,
+                              self.app, self.colors)
+        self.pill_preview = preview
+        return preview
 
     def _page_appearance(self):
         self._intro("Keep the paper-and-ink identity while tuning the Hub and floating pill.")
         section = self._section("Hub")
         self._row(
-            section, "Theme", "Light drafting paper or charcoal night paper.",
+            section, "Theme",
+            "Light drafting paper or charcoal night paper. The floating pill "
+            "follows the same choice.",
             lambda host: self._choice(host, self.theme_var, ["light", "dark"]),
         )
         section = self._section("Flow pill")
         self._row(section, "Fade when idle", "Seconds before the pill hides.",
                   lambda host: self._entry(host, self.fade_var, 10))
+        self._row(
+            section, "Waveform style",
+            "How your voice is drawn inside the pill. Every style reads the "
+            "same six octave bands.",
+            lambda host: self._choice(
+                host, self.wave_style_var, list(flow_pill.STYLE_LABELS), 18),
+        )
+        self._row(section, "Preview",
+                  "The pill exactly as it floats, with the selected style running.",
+                  self._pill_preview)
         tk.Label(
             section,
-            text="The microphone badge is compact and centered inside the existing pill. "
-                 "Its screen position and waveform geometry are unchanged.",
-            font=("Segoe UI", 8), fg=self.colors["muted"], bg=self.colors["paper"],
+            text="The pill is the shipped brand art rebuilt at bar size, so the "
+                 "F badge and bezel stay crisp; the ring around the badge carries "
+                 "recording state. Saving applies the style and theme to the live "
+                 "pill without a restart. Its screen position is unchanged.",
+            font=_f("Segoe UI", 8), fg=self.colors["muted"], bg=self.colors["paper"],
             justify="left", wraplength=600,
         ).pack(anchor="w", padx=16, pady=(4, 12))
         section = self._section("Icon family")
@@ -912,7 +1136,7 @@ class Hub:
             "Microphone audio, transcripts, profiles, and history stay on this computer.",
             lambda host: tk.Label(
                 host, text="Enabled", fg=self.colors["success"],
-                bg=self.colors["paper"], font=("Segoe UI Semibold", 9),
+                bg=self.colors["paper"], font=_f("Segoe UI Semibold", 9),
             ),
         )
 
@@ -962,7 +1186,7 @@ class Hub:
         except OSError:
             pass
         vocab_list = tk.Listbox(
-            section, height=5, font=("Segoe UI", 9), bg=self.colors["paper2"],
+            section, height=5, font=_f("Segoe UI", 9), bg=self.colors["paper2"],
             fg=self.colors["text"], relief="flat", highlightthickness=1,
             highlightbackground=self.colors["border"],
         )
@@ -985,7 +1209,7 @@ class Hub:
         section = self._section("Replacements and snippets")
         self.dictionary_rules = self.app.read_rules(self.app.DICT.path)
         self.rule_list = tk.Listbox(
-            section, height=8, font=("Segoe UI", 9), bg=self.colors["paper2"],
+            section, height=8, font=_f("Segoe UI", 9), bg=self.colors["paper2"],
             fg=self.colors["text"], relief="flat", highlightthickness=1,
             highlightbackground=self.colors["border"],
         )
@@ -1078,7 +1302,7 @@ class Hub:
             section = self._section("The queue could not be opened")
             tk.Label(
                 section, text="Your queued text was left untouched. " + str(exc),
-                font=("Segoe UI", 9), fg=self.colors["danger"],
+                font=_f("Segoe UI", 9), fg=self.colors["danger"],
                 bg=self.colors["paper"], wraplength=580, justify="left",
             ).pack(anchor="w", padx=16, pady=(0, 14))
             self.status.configure(text="Queue unavailable", fg=self.colors["danger"])
@@ -1095,7 +1319,7 @@ class Hub:
             tk.Label(
                 section,
                 text="Failed or safely held insertions will appear here automatically.",
-                font=("Segoe UI", 9), fg=self.colors["muted"],
+                font=_f("Segoe UI", 9), fg=self.colors["muted"],
                 bg=self.colors["paper"], wraplength=580, justify="left",
             ).pack(anchor="w", padx=16, pady=(0, 14))
             return
@@ -1107,7 +1331,7 @@ class Hub:
         body = tk.Frame(section, bg=self.colors["paper"])
         body.pack(fill="both", expand=True, padx=16, pady=(0, 12))
         self.delivery_list = tk.Listbox(
-            body, width=31, height=15, font=("Segoe UI", 9),
+            body, width=31, height=15, font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             selectbackground=self.colors["major"], selectforeground=self.colors["text"],
@@ -1123,11 +1347,11 @@ class Hub:
         right = tk.Frame(body, bg=self.colors["paper"])
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         tk.Label(
-            right, text="QUEUED TEXT", font=("Segoe UI Semibold", 8),
+            right, text="QUEUED TEXT", font=_f("Segoe UI Semibold", 8),
             fg=self.colors["muted"], bg=self.colors["paper"],
         ).pack(anchor="w", pady=(0, 5))
         self.delivery_text = tk.Text(
-            right, width=39, height=11, wrap="word", font=("Segoe UI", 9),
+            right, width=39, height=11, wrap="word", font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             padx=9, pady=9,
@@ -1135,7 +1359,7 @@ class Hub:
         self.delivery_text.pack(fill="both", expand=True)
         self.delivery_text.configure(state="disabled")
         self.delivery_meta = tk.Label(
-            right, text="", font=("Segoe UI", 8), fg=self.colors["muted"],
+            right, text="", font=_f("Segoe UI", 8), fg=self.colors["muted"],
             bg=self.colors["paper"], anchor="w", wraplength=360, justify="left",
         )
         self.delivery_meta.pack(fill="x", pady=(7, 0))
@@ -1242,7 +1466,7 @@ class Hub:
             tk.Label(
                 section,
                 text="Your files were left untouched. " + str(exc),
-                font=("Segoe UI", 9), fg=self.colors["danger"],
+                font=_f("Segoe UI", 9), fg=self.colors["danger"],
                 bg=self.colors["paper"], wraplength=580, justify="left",
             ).pack(anchor="w", padx=16, pady=(0, 14))
             self.status.configure(text="Recovery unavailable", fg=self.colors["danger"])
@@ -1260,7 +1484,7 @@ class Hub:
                 section,
                 text="Interrupted dictations will appear here automatically. "
                      "Completed dictations remain in History.",
-                font=("Segoe UI", 9), fg=self.colors["muted"],
+                font=_f("Segoe UI", 9), fg=self.colors["muted"],
                 bg=self.colors["paper"], wraplength=580, justify="left",
             ).pack(anchor="w", padx=16, pady=(0, 14))
             return
@@ -1272,7 +1496,7 @@ class Hub:
         body = tk.Frame(section, bg=self.colors["paper"])
         body.pack(fill="both", expand=True, padx=16, pady=(0, 12))
         self.recovery_list = tk.Listbox(
-            body, width=31, height=15, font=("Segoe UI", 9),
+            body, width=31, height=15, font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             selectbackground=self.colors["major"], selectforeground=self.colors["text"],
@@ -1288,11 +1512,11 @@ class Hub:
         right = tk.Frame(body, bg=self.colors["paper"])
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         tk.Label(
-            right, text="RECOVERED TEXT", font=("Segoe UI Semibold", 8),
+            right, text="RECOVERED TEXT", font=_f("Segoe UI Semibold", 8),
             fg=self.colors["muted"], bg=self.colors["paper"],
         ).pack(anchor="w", pady=(0, 5))
         self.recovery_text = tk.Text(
-            right, width=39, height=11, wrap="word", font=("Segoe UI", 9),
+            right, width=39, height=11, wrap="word", font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             padx=9, pady=9,
@@ -1300,7 +1524,7 @@ class Hub:
         self.recovery_text.pack(fill="both", expand=True)
         self.recovery_text.configure(state="disabled")
         self.recovery_meta = tk.Label(
-            right, text="", font=("Segoe UI", 8), fg=self.colors["muted"],
+            right, text="", font=_f("Segoe UI", 8), fg=self.colors["muted"],
             bg=self.colors["paper"], anchor="w",
         )
         self.recovery_meta.pack(fill="x", pady=(7, 0))
@@ -1423,7 +1647,7 @@ class Hub:
         body = tk.Frame(section, bg=self.colors["paper"])
         body.pack(fill="both", expand=True, padx=16, pady=(0, 12))
         self.history_list = tk.Listbox(
-            body, width=28, height=15, font=("Segoe UI", 9),
+            body, width=28, height=15, font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             selectbackground=self.colors["border"], selectforeground=self.colors["text"],
@@ -1432,17 +1656,17 @@ class Hub:
         right = tk.Frame(body, bg=self.colors["paper"])
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         self.history_text = tk.Text(
-            right, width=28, height=11, wrap="word", font=("Segoe UI", 9),
+            right, width=28, height=11, wrap="word", font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
         )
         self.history_text.pack(fill="both", expand=True)
         tk.Label(
-            right, text="CORRECTED LABEL", font=("Segoe UI Semibold", 8),
+            right, text="CORRECTED LABEL", font=_f("Segoe UI Semibold", 8),
             fg=self.colors["muted"], bg=self.colors["paper"], anchor="w",
         ).pack(fill="x", pady=(8, 3))
         self.history_correction = tk.Text(
-            right, width=28, height=4, wrap="word", font=("Segoe UI", 9),
+            right, width=28, height=4, wrap="word", font=_f("Segoe UI", 9),
             bg=self.colors["paper2"], fg=self.colors["text"], relief="flat",
             highlightthickness=1, highlightbackground=self.colors["border"],
             insertbackground=self.colors["text"],
@@ -1589,9 +1813,9 @@ class Hub:
 
         top = tk.Frame(self.page, bg=c["paper2"], highlightthickness=1,
                        highlightbackground=c["border"])
-        top.pack(fill="x", padx=28, pady=(22, 12))
+        top.pack(fill="x", padx=_pad(28, PAGE_PAD), pady=(22, 12))
         name = " ".join(record.get("final", "").split())[:62] or "Saved recording"
-        tk.Label(top, text=name, font=("Georgia", 12, "bold"), fg=c["text"],
+        tk.Label(top, text=name, font=_f("Georgia", 12, "bold"), fg=c["text"],
                  bg=c["paper2"], anchor="w", justify="left", wraplength=480).pack(
                      side="left", fill="x", expand=True, padx=14, pady=12
                  )
@@ -1600,27 +1824,27 @@ class Hub:
         )
 
         original = tk.Frame(self.page, bg=c["paper"])
-        original.pack(fill="x", padx=28, pady=(0, 14))
+        original.pack(fill="x", padx=_pad(28, PAGE_PAD), pady=(0, 14))
         tk.Frame(original, bg=c["brand"], width=3).pack(side="left", fill="y")
         original_copy = tk.Frame(original, bg=c["paper"])
         original_copy.pack(side="left", fill="x", expand=True, padx=(12, 0))
         tk.Label(original_copy, text="ORIGINAL - NEVER CHANGED",
-                 font=("Segoe UI Semibold", 8), fg=c["muted"], bg=c["paper"]).pack(
+                 font=_f("Segoe UI Semibold", 8), fg=c["muted"], bg=c["paper"]).pack(
                      anchor="w"
                  )
         tk.Label(
             original_copy,
             text=record.get("original", "") or record.get("final", ""),
-            font=("Segoe UI", 9), fg=c["text"], bg=c["paper"], anchor="w",
+            font=_f("Segoe UI", 9), fg=c["text"], bg=c["paper"], anchor="w",
             justify="left", wraplength=600,
         ).pack(fill="x", pady=(5, 0))
 
         tk.Label(self.page, text="Five local previews from one saved recording",
-                 font=("Segoe UI", 9), fg=c["muted"], bg=c["paper"], anchor="w").pack(
-                     fill="x", padx=28
+                 font=_f("Segoe UI", 9), fg=c["muted"], bg=c["paper"], anchor="w").pack(
+                     fill="x", padx=_pad(28, PAGE_PAD)
                  )
         grid = tk.Frame(self.page, bg=c["paper"])
-        grid.pack(fill="x", padx=28, pady=(9, 24))
+        grid.pack(fill="x", padx=_pad(28, PAGE_PAD), pady=(9, 24))
         grid.columnconfigure(0, weight=1, uniform="preview")
         grid.columnconfigure(1, weight=1, uniform="preview")
         raw = record.get("original", "") or record.get("final", "")
@@ -1629,11 +1853,11 @@ class Hub:
                             highlightbackground=c["border"])
             card.grid(row=index // 2, column=index % 2, sticky="nsew",
                       padx=(0, 6) if index % 2 == 0 else (6, 0), pady=6)
-            tk.Label(card, text=mode.upper(), font=("Segoe UI Semibold", 8),
+            tk.Label(card, text=mode.upper(), font=_f("Segoe UI Semibold", 8),
                      fg=c["muted"], bg=c["paper2"], anchor="w").pack(
                          fill="x", padx=12, pady=(11, 5)
                      )
-            tk.Label(card, text=preview or "No text produced", font=("Segoe UI", 9),
+            tk.Label(card, text=preview or "No text produced", font=_f("Segoe UI", 9),
                      fg=c["text"], bg=c["paper2"], anchor="nw", justify="left",
                      wraplength=270).pack(fill="both", expand=True, padx=12)
             self._button(
@@ -1675,7 +1899,7 @@ class Hub:
             "Use Continuous dictation with the Notes profile for long local capture.",
             lambda host: tk.Label(
                 host, text="Available", fg=self.colors["success"],
-                bg=self.colors["paper"], font=("Segoe UI Semibold", 9),
+                bg=self.colors["paper"], font=_f("Segoe UI Semibold", 9),
             ),
         )
         self._row(
@@ -1683,7 +1907,7 @@ class Hub:
             "Choose Realtek Stereo Mix under Audio & mic to capture computer playback.",
             lambda host: tk.Label(
                 host, text="Available via Stereo Mix", fg=self.colors["success"],
-                bg=self.colors["paper"], font=("Segoe UI Semibold", 9),
+                bg=self.colors["paper"], font=_f("Segoe UI Semibold", 9),
             ),
         )
         self._row(
@@ -1691,7 +1915,7 @@ class Hub:
             "Unavailable: no local speaker-identification model is installed.",
             lambda host: tk.Label(
                 host, text="Unavailable", fg=self.colors["muted"],
-                bg=self.colors["paper"], font=("Segoe UI Semibold", 9),
+                bg=self.colors["paper"], font=_f("Segoe UI Semibold", 9),
             ),
         )
 
@@ -1739,7 +1963,7 @@ class Hub:
                 section, title, "",
                 lambda host, value=value: tk.Label(
                     host, text=str(value), fg=self.colors["brand"],
-                    bg=self.colors["paper"], font=("Georgia", 14, "bold"),
+                    bg=self.colors["paper"], font=_f("Georgia", 14, "bold"),
                 ),
             )
         section = self._section("Usage")
@@ -1754,7 +1978,7 @@ class Hub:
                 section, title, "",
                 lambda host, value=value: tk.Label(
                     host, text=str(value), fg=self.colors["brand"],
-                    bg=self.colors["paper"], font=("Georgia", 14, "bold"),
+                    bg=self.colors["paper"], font=_f("Georgia", 14, "bold"),
                 ),
             )
 
@@ -1792,6 +2016,8 @@ class Hub:
             "IDLE_FADE": fade,
             "HISTORY_DAYS": retention,
             "THEME": self.theme_var.get(),
+            "WAVE_STYLE": flow_pill.LABEL_TO_KEY.get(
+                self.wave_style_var.get(), flow_pill.DEFAULT_STYLE),
             "OPEN_HUB": bool(self.open_hub_var.get()),
             "CORRECTION_MODE": CORRECTION_MODE_VALUES.get(
                 self.correction_mode_var.get()
@@ -1808,11 +2034,26 @@ class Hub:
         except (OSError, ValueError) as exc:
             self.flash("Settings save failed: " + str(exc))
             return
+        self._push_appearance(data)
         theme_changed = self.colors is not (DARK if self.theme_var.get() == "dark" else LIGHT)
         self.flash("Saved; restart applies engine, microphone, and shortcuts")
         if theme_changed:
             self.colors = DARK if self.theme_var.get() == "dark" else LIGHT
             self.top.after(350, self._rebuild_for_theme)
+
+    def _push_appearance(self, data):
+        """Ask the overlay to restyle itself in place.
+
+        Appearance is the one settings group that shows up somewhere other
+        than the Hub, so it is handed to the overlay's own event queue rather
+        than left waiting for a restart."""
+        try:
+            self.app.ui_events.put((
+                "appearance",
+                {"wave_style": data["WAVE_STYLE"], "theme": data["THEME"]},
+            ))
+        except (AttributeError, KeyError):
+            pass
 
     def _rebuild_for_theme(self):
         for child in self.top.winfo_children():
