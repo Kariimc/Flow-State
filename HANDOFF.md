@@ -12,7 +12,7 @@ approval. The floating pill is now the shipped brand art rebuilt at bar size
 instead of a drawn stand-in, six waveform styles ship behind a new Appearance
 setting, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
-`waveform.png`. 153 tests pass, including 23 native Tk Hub tests and 22 new
+`waveform.png`. 155 tests pass, including 23 native Tk Hub tests and 24 new
 `test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
 Verified on Linux under Xvfb by photographing the real `Overlay` and the
 real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
@@ -212,7 +212,22 @@ diagonally so it reads as one sheet of foil catching the light rather than a
 rainbow painted on, with saturation following the midtones so highlights stay
 near white. It runs on the full-resolution art before the rebuild, so the
 downscale averages the bands into a soft iridescence at bar size.
-`HOLO_BLEND = 0` ships the plain chrome F. It
+`HOLO_BLEND = 0` ships the plain chrome F.
+
+The crystal on the F's shoulder is **obsidian** (`_obsidian`). It is masked by
+shape (`GEM_POLY`), not by colour: the crystal's pale facets and the badge's
+cream paper overlap in every channel, and only the outline tells them apart.
+The polygon is drawn loose so it contains the crystal's soft edge, which means
+it also clips a slice of the badge's bevel - the crystal is cool and the bevel
+is warm, and that is what separates them. Volcanic glass is near-opaque, so
+almost all of its detail is specular: the body is crushed to a hair above
+black with a cool cast and the facets are relit from the crystal's own
+highlights, which keeps the conchoidal fracture readable instead of leaving a
+silhouette. It is excluded from the holofoil pass - foil and glass are
+different materials.
+
+Both effects run at art resolution, where the crystal is about 90px. At bar
+size it is three pixels: a dark glint beside the F, which is all it can be. It
 replaced the drawn microphone glyph, which had nowhere to sit once the art
 arrived.
 
@@ -391,7 +406,7 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 153 tests.
+  `test_flow_pill.py` — 155 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `tools/workbench/` — the layout workbench: a self-contained page that ports
   `flow_pill.py`'s geometry and all six styles to canvas so the pill and the

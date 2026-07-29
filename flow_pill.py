@@ -61,6 +61,21 @@ HOLO_ANGLE = -32.0
 HOLO_MIX = 0.68
 HOLO_BLEND = 0.62
 
+# The crystal on the F's shoulder, as fractions of the badge's bounding box.
+# Measured off the art; it clears the F, so the two are shaded separately.
+GEM_POLY = ((0.315, 0.020), (0.418, 0.112), (0.418, 0.252),
+            (0.315, 0.432), (0.212, 0.252), (0.212, 0.112))
+# Obsidian is volcanic glass: a near-black body that swallows the midtones,
+# and a hard specular glint off every conchoidal facet. GEM_GAMMA is how
+# hard the body is crushed, GEM_BODY how far from true black it settles,
+# GEM_SPEC where the glints start, and GEM_TINT the cool cast in the glass.
+GEM_GAMMA = 3.1
+GEM_BODY = 0.30
+GEM_SPEC = 0.80
+GEM_SHEEN = 1.55
+GEM_TINT = (0.84, 0.89, 1.00)
+GEM_EDGE = (14.0, 46.0)     # colour distance from the paper: fade in, full
+
 KEY_COLOR = "#ff00ff"
 ALPHA_CUT = 128
 
@@ -209,7 +224,68 @@ def _flatten_panel(rgb, sat, size):
     return out
 
 
-def _holofoil(rgb, size):
+def _gem_mask(size):
+    """The crystal's outline, rasterised. A polygon beats a colour key here:
+    the crystal's pale facets and the badge's cream paper overlap in every
+    channel, and only the shape tells them apart."""
+    from PIL import Image, ImageDraw
+    import numpy as np
+
+    w, h = size
+    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    points = [(bx - br + fx * 2 * br, by - br + fy * 2 * br)
+              for fx, fy in GEM_POLY]
+    shape = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(shape).polygon(points, fill=255)
+    return np.asarray(shape) > 0
+
+
+def _obsidian(rgb, size, gem):
+    """Recut the crystal in obsidian.
+
+    Volcanic glass is not a dark diamond - it is near-opaque, so almost all
+    of its detail is specular. The body is crushed to a hair above black with
+    a cool cast, and the facets are relit from the crystal's own highlights,
+    which is what keeps the conchoidal fracture readable instead of turning
+    the gem into a silhouette.
+
+    The mask fades in by how far a pixel sits from the badge's paper, so the
+    polygon's corners - the only background it catches - stay paper rather
+    than becoming black notches."""
+    import numpy as np
+
+    paper = np.median(rgb[gem_ring(size, gem)], axis=0)
+    dist = np.abs(rgb - paper).mean(axis=2)
+    lo, hi = GEM_EDGE
+    weight = np.clip((dist - lo) / (hi - lo), 0.0, 1.0) * gem
+    # The polygon is drawn loose so it contains the crystal's soft edge, which
+    # means it also clips a slice of the badge's bevel. The crystal is cool and
+    # the bevel is warm, so that is what separates them.
+    weight *= (rgb[:, :, 2] - rgb[:, :, 0]) > -6
+
+    lum = rgb.mean(axis=2) / 255.0
+    body = (lum ** GEM_GAMMA) * GEM_BODY
+    glint = np.clip((lum - GEM_SPEC) / max(1e-6, 1.0 - GEM_SPEC), 0.0, 1.0)
+    glint = glint ** GEM_SHEEN
+    tint = np.array(GEM_TINT)
+    glass = 255.0 * (body[:, :, None] * tint + glint[:, :, None])
+    out = rgb * (1.0 - weight[:, :, None]) + np.clip(glass, 0, 255) * weight[:, :, None]
+    return out.astype(np.int16)
+
+
+def gem_ring(size, gem):
+    """Badge pixels that are plainly paper: inside the badge, outside the
+    crystal, and outside the mark's own colours."""
+    import numpy as np
+
+    w, h = size
+    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    ys = np.arange(h)[:, None]
+    xs = np.arange(w)[None, :]
+    return (np.hypot(xs - bx, ys - by) <= br * 0.9) & ~gem
+
+
+def _holofoil(rgb, size, skip=None):
     """Give the badge's F the iridescence of a holofoil card.
 
     The F and its diamond are the only blue things inside the badge - the
@@ -232,6 +308,8 @@ def _holofoil(rgb, size):
     blueness = rgb[:, :, 2] - rgb[:, :, 0]
     chroma = rgb.max(axis=2) - rgb.min(axis=2)
     mark = inside & (blueness > 8) & (chroma > 14)
+    if skip is not None:
+        mark &= ~skip          # the crystal is obsidian, not foil
     if not mark.any():
         return rgb
 
@@ -276,8 +354,10 @@ def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
         rgb, alpha = a[:, :, :3], a[:, :, 3]
         sat = rgb.max(axis=2) - rgb.min(axis=2)
         clean = _flatten_panel(rgb, sat, (aw, ah))
+        gem = _gem_mask((aw, ah))
         if HOLO_BLEND > 0:
-            clean = _holofoil(clean, (aw, ah))
+            clean = _holofoil(clean, (aw, ah), skip=gem)
+        clean = _obsidian(clean, (aw, ah), gem)
         flat = Image.fromarray(
             np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
 

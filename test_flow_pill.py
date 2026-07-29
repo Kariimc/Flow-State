@@ -231,6 +231,43 @@ class PillArtTests(unittest.TestCase):
         self.assertTrue(all(b <= a for a, b in zip(seq, seq[1:])))
         self.assertTrue(all(v >= 0 for v in seq))
 
+    def _gem_core(self, image, height):
+        """The middle of the crystal in a rebuilt pill, away from its edges."""
+        a = np.asarray(image).astype(int)[:, :, :3]
+        _panel, (bx, by, br) = flow_pill.pill_layout(image.width, height)
+        xs = [bx - br + fx * 2 * br for fx, _fy in flow_pill.GEM_POLY]
+        ys = [by - br + fy * 2 * br for _fx, fy in flow_pill.GEM_POLY]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        return a[int(min(ys) + 0.35 * h):int(min(ys) + 0.72 * h),
+                 int(min(xs) + 0.30 * w):int(min(xs) + 0.70 * w)]
+
+    def test_the_crystal_is_recut_in_obsidian(self):
+        """Volcanic glass, not a pale crystal: the body has to sit near black
+        while the F beside it keeps its foil."""
+        height = 340
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                image = flow_pill.build_pill_image(
+                    height * 7, height, theme, ASSETS)
+                core = self._gem_core(image, height)
+                # the median, not the mean: obsidian's whole look is a black
+                # body under a hard specular, and the specular drags a mean
+                # far above what the glass actually reads as
+                self.assertLess(int(np.median(core)), 45)
+                self.assertGreaterEqual(int(core.max()), 120,
+                                        "the facets should still catch light")
+
+    def test_the_obsidian_leaves_the_foil_on_the_f(self):
+        height = 340
+        image = flow_pill.build_pill_image(height * 7, height, "light", ASSETS)
+        a = np.asarray(image).astype(int)[:, :, :3]
+        _panel, (bx, by, br) = flow_pill.pill_layout(image.width, height)
+        # a block of the F's stem, clear of the crystal
+        stem = a[int(by - br * 0.2):int(by + br * 0.2),
+                 int(bx + br * 0.1):int(bx + br * 0.5)]
+        chroma = stem.max(axis=2) - stem.min(axis=2)
+        self.assertGreater(int(chroma.max()), 60, "the F lost its holofoil")
+
     def test_the_caps_keep_their_shape_when_the_pill_is_stretched(self):
         """Only the middle is stretched, so a wider pill has to leave the
         cap columns pixel-identical instead of squashing the whole art."""
