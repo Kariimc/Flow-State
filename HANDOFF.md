@@ -393,6 +393,12 @@ Committed:
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
   `test_flow_pill.py` — 153 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
+- `tools/workbench/` — the layout workbench: a self-contained page that ports
+  `flow_pill.py`'s geometry and all six styles to canvas so the pill and the
+  Hub can be tuned against the real renderer, plus `sync_baseline.py`, which
+  regenerates its baseline from the source and stamps it. Run the sync after
+  applying a round of changes; every export repeats the stamp it came from, so
+  a stale page is obvious instead of silently re-reporting applied values.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.
 - `setup.ps1` — creates the venv and downloads models.
