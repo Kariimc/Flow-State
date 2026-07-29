@@ -276,16 +276,19 @@ class HubControlTests(unittest.TestCase):
                         % (key, text, needs, label.winfo_width()),
                     )
 
-    def test_a_tight_sidebar_costs_the_mark_and_not_the_type(self):
-        """Nothing in the sidebar is allowed to resize the type to make room.
+    def test_the_sidebar_grows_rather_than_shaving_anything_inside_it(self):
+        """`SIDEBAR_W` is a floor, and the fonts decide the rest.
 
-        `TYPE_SCALE` is a tuned number; a fitting loop that quietly steps
-        fonts below it is overriding a decision that was already made. The
-        badge is an image, so it is the thing that gives: squeeze the sidebar
-        and the mark shrinks while the wordmark and the nav labels are still
-        set at the size they were tuned to."""
-        def build(width):
-            with mock.patch.object(flow_hub, "SIDEBAR_W", width):
+        170 was tuned against substituted fonts. On Windows, where Segoe UI
+        and Georgia are real and wider, it did not hold the content - and the
+        two ways it failed were both silent: the badge was shrunk below its
+        floor and dropped entirely, and "Delivery queue" was cut to "Delivery
+        qu" with its count sliced in half. So this pins the trade. Squeeze the
+        floor to nothing and the sidebar must widen instead: the badge is
+        still there at full size, and the type is still at the size it was
+        tuned to."""
+        def build(floor):
+            with mock.patch.object(flow_hub, "SIDEBAR_W", floor):
                 hub = Hub(self.root, flow)
                 self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
                 self.root.update_idletasks()
@@ -294,20 +297,23 @@ class HubControlTests(unittest.TestCase):
                         root=self.root, font=label.cget("font")).cget("size")
                     for label in self._sidebar_labels(hub.sidebar)
                     if label.cget("text")}
-                mark = hub._brand_mark.width() if hub._brand_mark else 0
+                measured = (hub.sidebar_w,
+                            hub._brand_mark.width() if hub._brand_mark else 0,
+                            sized)
                 hub.top.destroy()
-                return mark, sized
+                return measured
 
-        roomy_mark, roomy = build(flow_hub.SIDEBAR_W)
-        tight_mark, tight = build(110)
-        self.assertLess(tight_mark, roomy_mark,
-                        "the badge held its size in a 110px sidebar")
-        for text, size in roomy.items():
-            with self.subTest(text=text):
-                self.assertEqual(
-                    tight.get(text), size,
-                    "%r was resized from %s to %s to make room"
-                    % (text, size, tight.get(text)))
+        wide, mark, type_at = build(flow_hub.SIDEBAR_W)
+        self.assertEqual(mark, flow_hub.BRAND_MARK)
+
+        narrow_w, narrow_mark, narrow_type = build(1)
+        self.assertEqual(narrow_w, wide, "the measured width moved with the floor")
+        self.assertEqual(narrow_mark, mark, "the badge shrank to fit a floor")
+        self.assertEqual(narrow_type, type_at, "the type shrank to fit a floor")
+
+        roomy_w, roomy_mark, _t = build(wide + 90)
+        self.assertEqual(roomy_w, wide + 90, "the floor stopped raising the width")
+        self.assertEqual(roomy_mark, mark)
 
     def test_the_brand_appears_once_and_carries_the_pills_own_badge(self):
         """The F was drawn twice - once in Bodoni in the sidebar, once as a
@@ -326,6 +332,29 @@ class HubControlTests(unittest.TestCase):
             self.hub.colors["paper2"])
         self.assertIsNotNone(badge, "the badge does not render from the art")
         self.assertEqual(badge.size, (flow_hub.BRAND_MARK, flow_hub.BRAND_MARK))
+
+    def test_the_badge_renders_in_both_themes(self):
+        """The mark is cut from theme-specific art, so "it works" has to mean
+        both. The dark art is a separate file and a separate keying - a light
+        badge on the night paper would be a white tile."""
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                with mock.patch.object(flow, "THEME", theme):
+                    hub = Hub(self.root, flow)
+                    self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
+                    self.root.update_idletasks()
+                    self.assertIsNotNone(hub._brand_mark)
+                    self.assertEqual(hub._brand_mark.width(),
+                                     flow_hub.BRAND_MARK)
+                    badge = flow_pill.build_badge_image(
+                        flow_hub.BRAND_MARK, theme, flow.ASSETS_DIR,
+                        hub.colors["paper2"])
+                    hub.top.destroy()
+                self.assertIsNotNone(badge, "no badge for the %s art" % theme)
+                # it has to actually be the badge, not a flat tile of paper
+                colours = badge.convert("RGB").getcolors(maxcolors=1 << 16)
+                self.assertGreater(len(colours), 200,
+                                   "the %s badge came out flat" % theme)
 
     @classmethod
     def _descendants(cls, widget, found=None):
