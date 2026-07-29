@@ -69,8 +69,10 @@ SECTION_INSET = 2      # gap between the card's edge and its content
 BRAND_MARK = 34        # the sidebar's F badge, px square
 BRAND_MARK_MIN = 20    # below this it is a smudge, so drop it and keep words
 NAV_ROW_PAD = 9        # a nav row's inset from the sidebar's edge, px
+NAV_ACCENT = 3         # the selected row's brand rule, px wide
 NAV_ICON_BOX = (18, 8, 6)     # the glyph's width, then the gap either side
 NAV_BADGE_PAD = 6      # the count's padding inside its own pill, px
+NAV_BADGE_H = 15       # and that pill's height, px
 NAV_BADGE_GAP = (4, 7)        # and the gap either side of that pill, px
 
 
@@ -327,6 +329,10 @@ class Hub:
         self.sidebar = tk.Frame(self.shell, width=SIDEBAR_W, bg=c["paper2"])
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
+        # The rule between the sidebar and the page, which the workbench draws
+        # as the sidebar's right border. Tk has no per-side border, so it is a
+        # 1px frame of its own.
+        tk.Frame(self.shell, bg=c["border"], width=1).pack(side="left", fill="y")
         self.content = tk.Frame(self.shell, bg=c["paper"])
         self.content.pack(side="left", fill="both", expand=True)
 
@@ -335,6 +341,11 @@ class Hub:
         for _index, (key, label) in enumerate(self.NAV):
             row = tk.Frame(self.sidebar, bg=c["paper2"], cursor="hand2")
             row.pack(fill="x", padx=NAV_ROW_PAD, pady=1)
+            # The selected row is marked by a brand rule down its left edge,
+            # the way the workbench draws it. A frame, because Tk has no
+            # per-side border and the alternative was a canvas per row.
+            accent = tk.Frame(row, width=NAV_ACCENT, bg=c["paper2"])
+            accent.pack(side="left", fill="y")
             icon = self._nav_icon(row, key)
             icon.pack(side="left", padx=NAV_ICON_BOX[1:], pady=7)
             text = tk.Label(
@@ -342,31 +353,19 @@ class Hub:
                 fg=c["text"], bg=c["paper2"], cursor="hand2",
             )
             text.pack(side="left", fill="x", expand=True, pady=7)
-            widgets = [row, icon, text]
+            widgets = [row, accent, icon, text]
             if key == "recovery":
-                self.recovery_badge = tk.Label(
-                    row, text="", font=_f("Segoe UI Semibold", 8),
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.recovery_badge = self._count_pill(row)
                 widgets.append(self.recovery_badge)
             elif key == "delivery":
-                self.delivery_badge = tk.Label(
-                    row, text="", font=_f("Segoe UI Semibold", 8),
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.delivery_badge = self._count_pill(row)
                 widgets.append(self.delivery_badge)
             elif key == "accuracy":
-                self.accuracy_badge = tk.Label(
-                    row, text="", font=_f("Segoe UI Semibold", 8),
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.accuracy_badge = self._count_pill(row)
                 widgets.append(self.accuracy_badge)
             for widget in widgets:
                 widget.bind("<Button-1>", lambda _e, page=key: self.show_page(page))
-            self.nav_rows[key] = (row, icon, text)
+            self.nav_rows[key] = (row, icon, text, accent)
         self._update_recovery_badge()
         self._update_delivery_badge()
         self._update_accuracy_badge()
@@ -658,7 +657,16 @@ class Hub:
         return section
 
     def _row(self, section, title, help_text="", control_factory=None):
+        """One setting. Rows after the first carry a hairline above them.
+
+        The workbench separates rows with `.hub-row + .hub-row` rather than
+        boxing each one, so the rule belongs to the gap and not to the row -
+        which is why the first row in a section does not get one."""
         c = self.colors
+        if getattr(section, "_has_row", False):
+            tk.Frame(section, bg=c["border"], height=1).pack(
+                fill="x", padx=_pad(16, PAGE_PAD))
+        section._has_row = True
         row = tk.Frame(section, bg=c["paper"])
         row.pack(fill="x", padx=_pad(16, PAGE_PAD), pady=_pad(8, ROW_PAD))
         copy = tk.Frame(row, bg=c["paper"])
@@ -727,6 +735,18 @@ class Hub:
     def show_current(self):
         self.show_page(self.current_page)
 
+    def _count_pill(self, row):
+        """A nav count drawn as a rounded pill, the shape the workbench shows.
+
+        A canvas rather than a label: Tk labels are rectangles and the count
+        was shipping as a hard-edged block. It sizes itself to its text in
+        `_show_badge`, since a two-digit count is wider than a one-digit one
+        and a fixed width would either clip or float."""
+        pill = tk.Canvas(row, height=NAV_BADGE_H, bg=self.colors["paper2"],
+                         highlightthickness=0, cursor="hand2")
+        pill.bind("<Button-1>", lambda _e: None)
+        return pill
+
     def _show_badge(self, badge, key, count):
         """Draw a nav count, or take it away.
 
@@ -738,12 +758,23 @@ class Hub:
         the right thing to lose - rather than silently dropping the count."""
         if not (badge and badge.winfo_exists()):
             return
-        if count:
-            badge.configure(text=str(count))
-            badge.pack(side="right", padx=NAV_BADGE_GAP, pady=6,
-                       before=self.nav_rows[key][2])
-        else:
+        if not count:
             badge.pack_forget()
+            return
+        text = str(count)
+        font = _f("Segoe UI Semibold", 8)
+        width = (tkfont.Font(root=self.top, font=font).measure(text)
+                 + 2 * NAV_BADGE_PAD)
+        row_bg = self.nav_rows[key][0].cget("bg")
+        badge.configure(width=width, bg=row_bg)
+        badge.delete("all")
+        _round_rect(badge, 0, 0, width - 1, NAV_BADGE_H - 1,
+                    (NAV_BADGE_H - 1) // 2, fill=self.colors["brand"],
+                    outline="")
+        badge.create_text(width / 2.0, NAV_BADGE_H / 2.0, text=text,
+                          font=font, fill=self.colors["paper"])
+        badge.pack(side="right", padx=NAV_BADGE_GAP, pady=6,
+                   before=self.nav_rows[key][2])
 
     def _update_recovery_badge(self, count=None):
         if count is None:
@@ -776,12 +807,13 @@ class Hub:
         self._show_badge(self.accuracy_badge, "accuracy", count)
     def show_page(self, key):
         self.current_page = key
-        for page, (row, icon, label) in self.nav_rows.items():
+        for page, (row, icon, label, accent) in self.nav_rows.items():
             active = page == key
             bg = self.colors["paper"] if active else self.colors["paper2"]
             fg = self.colors["brand"] if active else self.colors["text"]
             row.configure(bg=bg)
             icon.configure(bg=bg)
+            accent.configure(bg=self.colors["brand"] if active else bg)
             label.configure(
                 bg=bg, fg=fg,
                 font=_f("Segoe UI Semibold" if active else "Segoe UI", 10))
