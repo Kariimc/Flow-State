@@ -72,6 +72,12 @@ CHOICES = [
     (flow, "IDLE_REST", "When idle", ["minimize", "fade"]),
 ]
 
+# View-only controls. These pick what the pill is *showing* so it can be
+# tuned in every state it actually appears in; they are not written to the
+# source, because they are not settings.
+STATES = ["recording", "continuous", "paused", "transcribing", "loading",
+          "idle"]
+
 # Where each name lives on disk, for "Apply to source".
 FILES = {flow: "flow.py", flow.Overlay: "flow.py",
          flow_hub: "flow_hub.py", flow_pill: "flow_pill.py"}
@@ -100,7 +106,8 @@ class Workbench:
         head.pack(anchor="w", padx=10, pady=(10, 0))
         tk.Label(self.root, justify="left", fg="#555", wraplength=300,
                  text="The windows beside this are the real Hub and the real "
-                      "pill, rebuilt as you move things. No mock-up.",
+                      "pill - the same classes the app runs - rebuilt as you "
+                      "move things. No mock-up.",
                  ).pack(anchor="w", padx=10, pady=(0, 8))
 
         body = tk.Frame(self.root)
@@ -119,6 +126,26 @@ class Workbench:
                  fg="#777").pack(anchor="w", padx=10, pady=(10, 2))
         for target, name, label, options in CHOICES:
             self._choice(body, target, name, label, options)
+
+        tk.Label(body, text="PILL STATE (not saved)",
+                 font=("Segoe UI Semibold", 8),
+                 fg="#777").pack(anchor="w", padx=10, pady=(10, 2))
+        row = tk.Frame(body)
+        row.pack(fill="x", padx=10, pady=1)
+        tk.Label(row, text="Showing", width=15, anchor="w").pack(side="left")
+        self.state_var = tk.StringVar(value="recording")
+        self.state_var.trace_add("write", lambda *_a: self.restyle_pill())
+        tk.OptionMenu(row, self.state_var, *STATES).pack(
+            side="right", fill="x", expand=True)
+
+        row = tk.Frame(body)
+        row.pack(fill="x", padx=10, pady=1)
+        tk.Label(row, text="Size", width=15, anchor="w").pack(side="left")
+        self.rest_var = tk.StringVar(value="full bar")
+        self.rest_var.trace_add("write", lambda *_a: self.restyle_pill())
+        tk.OptionMenu(row, self.rest_var, "full bar",
+                      "rested (the F)").pack(side="right", fill="x",
+                                             expand=True)
 
         bar = tk.Frame(self.root)
         bar.pack(fill="x", pady=10)
@@ -201,16 +228,48 @@ class Workbench:
         self._pending = None
         flow_pill._IMAGE_CACHE.clear()      # geometry changed under the cache
         for window in (self.hub, self.overlay):
-            if window is not None:
-                try:
-                    window.top.destroy() if hasattr(window, "top") else None
-                    window.root.destroy() if hasattr(window, "root") else None
-                except tk.TclError:
-                    pass
+            if window is None:
+                continue
+            try:
+                (window.top if hasattr(window, "top") else window.root).destroy()
+            except tk.TclError:
+                pass
+        self.overlay = None
+        page = getattr(self.hub, "current_page", "general") if self.hub \
+            else "general"
         self.hub = flow_hub.Hub(self.root, flow)
-        self.hub.show_page(getattr(self.hub, "current_page", "general"))
+        self.hub.show_page(page)
         self.hub.top.geometry("+340+40")
         self.hub.show()
+
+        self.overlay = flow.Overlay(master=self.root)
+        self.overlay.root.deiconify()
+        self.restyle_pill()
+
+    def restyle_pill(self):
+        """Put the real pill into the state being tuned.
+
+        Rest is the one that needed this: `REST_SCALE` and `rest_size()`
+        decide how big the pill shrinks to when it minimises to the F, and
+        there was no way to see that - the workbench only ever showed the
+        full bar, so the one geometry you could not check was the one with
+        its own constant."""
+        pill = self.overlay
+        if pill is None:
+            return
+        pill.state = self.state_var.get()
+        pill.idle_since = None
+        pill.rest_w, pill.rest_h = flow_pill.rest_size(
+            pill.H * flow.REST_SCALE, pill.theme, flow.ASSETS_DIR)
+        if self.rest_var.get().startswith("rested"):
+            pill.resting = False       # so _enter_rest does not early-return
+            pill._enter_rest()
+        else:
+            pill.resting = True
+            pill._leave_rest()
+        pill._draw_pill()
+        pill.root.geometry("+340+560")
+        pill.root.lift()
 
     # --------------------------------------------------------------- export
     def values(self):
