@@ -11,11 +11,11 @@ Status: candidate branch `claude/pill-waveform-styles-fjqotu` is ready for merge
 approval. The floating pill is now the shipped brand art rebuilt at bar size
 instead of a drawn stand-in, six waveform styles ship behind a new Appearance
 setting, and `assets/build_assets.py` no longer leaves export checkerboard in
-`pill-light.png` / `pill-dark.png` or bites chunks out of `waveform.png`. 143
-tests pass, including 23 native Tk Hub tests and 14 new `test_flow_pill.py`
-tests; all nine Python/test/benchmark files compile. Verified on Linux under
-Xvfb by photographing the real `Overlay` and the real Hub Appearance page in
-both themes across all six styles; **still needs a Windows run** — layered-window
+`pill-light.png` / `pill-dark.png` / `flow-icon.png` or bite chunks out of
+`waveform.png`. 144 tests pass, including 23 native Tk Hub tests and 15 new
+`test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
+Verified on Linux under Xvfb by photographing the real `Overlay` and the
+real Hub Appearance page in both themes across all six styles; **still needs a Windows run** — layered-window
 transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
 off Windows, and two Hub tests fail there for environment reasons only (Linux
 font metrics, and the Win32 edit-control snapshot).
@@ -221,13 +221,17 @@ sources. Three routes, because one does not fit all of them:
   smeared over the checker are all gray. A luminance key used to bite chunks
   out of the strokes wherever one desaturated.
 - **Shape mask** (desktop icon, both pills): their bodies share the checker's
-  colour, so no key can find them. The pills are masked to *measured* outer
-  bounds (`PILL_BOUNDS`) rather than a detected box — their drop shadow reads
-  as subject, so a detected box runs taller than the pill and leaves a band of
-  bare checkerboard along the bottom, which is exactly what shipped before.
-  The dark pill is worse still: its checkerboard is vignetted and its two
-  shades differ by about four luminance levels, below the noise floor of any
-  keying or periodicity fit.
+  colour, so no key can find them. All three are masked to *measured* outer
+  bounds (`MEASURED_BOUNDS`) rather than a detected box — each is drawn with a
+  soft drop shadow that reads as subject, so a detected box runs larger than
+  the art and the mask cuts through open background. That is exactly what
+  shipped before: a band of bare checkerboard along the bottom of both pills,
+  and down the left and bottom edges of the desktop icon. The dark pill is
+  worse still — its checkerboard is vignetted and its two shades differ by
+  about four luminance levels, below the noise floor of any keying or
+  periodicity fit. Each box was measured off an averaged luminance profile
+  across the middle of every edge, taking the hard step from background to
+  body rather than the gradual shadow ramp before it.
 
 **Icons**: `models/flow.ico` (desktop/Hub) and `models/flow-tray.ico` (tray) are
 built at startup from `assets/flow-icon.png` and `assets/flow-tray.png` by
@@ -330,7 +334,7 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 143 tests.
+  `test_flow_pill.py` — 144 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.

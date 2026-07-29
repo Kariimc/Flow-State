@@ -188,6 +188,32 @@ class PillArtTests(unittest.TestCase):
 
 
 class ShippedArtTests(unittest.TestCase):
+    """The committed brand PNGs, as `assets/build_assets.py` writes them."""
+
+    def test_the_desktop_icon_is_cut_to_the_icon_and_nothing_else(self):
+        """Same regression as the pills: the icon's drop shadow reads as
+        subject, so a detected box ran past the rounded square and left bare
+        export checkerboard down its left and bottom edges."""
+        art = Image.open(os.path.join(ASSETS, "flow-icon.png")).convert("RGBA")
+        a = np.asarray(art).astype(np.int16)
+        alpha, lum = a[:, :, 3], a[:, :, :3].mean(axis=2)
+        x0, y0, x1, y1 = art.getbbox()
+        w, h = x1 - x0, y1 - y0
+        self.assertGreater((alpha[y0 + h // 3:y1 - h // 3,
+                                  x0 + w // 3:x1 - w // 3] > 200).mean(), 0.999)
+        # Surviving checkerboard is opaque, so alpha alone cannot see it. It
+        # is mid-gray though (the export's two shades sit near 120 and 185),
+        # while the icon's own outer bevel is dark navy and tops out under
+        # 90 - so a bright pixel in the outermost ring is background that the
+        # mask failed to cut.
+        ring = np.zeros(alpha.shape, bool)
+        band = max(2, int(min(w, h) * 0.03))
+        ring[y0:y1, x0:x1] = True
+        ring[y0 + band:y1 - band, x0 + band:x1 - band] = False
+        edge = lum[ring & (alpha > 200)]
+        self.assertTrue(edge.size)
+        self.assertLess(int(edge.max()), 105)
+
     def test_the_pill_art_is_cut_to_the_pill_and_nothing_else(self):
         """The pills are masked to measured bounds precisely because a
         detected box is taller than the pill and leaves a band of bare export
