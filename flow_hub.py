@@ -66,10 +66,14 @@ GRID_STEP = 13         # graph-paper spacing, px
 GRID_MAJOR = GRID_STEP * 5   # every fifth line is drawn in the major colour
 SECTION_RADIUS = 8     # section card corner, px (0 for square)
 SECTION_INSET = 2      # gap between the card's edge and its content
+BRAND_MARK = 34        # the sidebar's F badge, px square
+BRAND_MARK_MIN = 20    # below this it is a smudge, so drop it and keep words
 NAV_ROW_PAD = 9        # a nav row's inset from the sidebar's edge, px
-NAV_ICON_BOX = (18, 9, 8)     # the glyph's width, then the gap either side
+NAV_ACCENT = 3         # the selected row's brand rule, px wide
+NAV_ICON_BOX = (18, 8, 6)     # the glyph's width, then the gap either side
 NAV_BADGE_PAD = 6      # the count's padding inside its own pill, px
-NAV_BADGE_GAP = (4, 9)        # and the gap either side of that pill, px
+NAV_BADGE_H = 15       # and that pill's height, px
+NAV_BADGE_GAP = (4, 7)        # and the gap either side of that pill, px
 
 
 def _round_rect(canvas, x0, y0, x1, y1, r, steps=8, **kw):
@@ -325,47 +329,43 @@ class Hub:
         self.sidebar = tk.Frame(self.shell, width=SIDEBAR_W, bg=c["paper2"])
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
+        # The rule between the sidebar and the page, which the workbench draws
+        # as the sidebar's right border. Tk has no per-side border, so it is a
+        # 1px frame of its own.
+        tk.Frame(self.shell, bg=c["border"], width=1).pack(side="left", fill="y")
         self.content = tk.Frame(self.shell, bg=c["paper"])
         self.content.pack(side="left", fill="both", expand=True)
 
         self._brand_block()
 
-        nav_font, badge_font = self._nav_fonts()
         for _index, (key, label) in enumerate(self.NAV):
             row = tk.Frame(self.sidebar, bg=c["paper2"], cursor="hand2")
             row.pack(fill="x", padx=NAV_ROW_PAD, pady=1)
+            # The selected row is marked by a brand rule down its left edge,
+            # the way the workbench draws it. A frame, because Tk has no
+            # per-side border and the alternative was a canvas per row.
+            accent = tk.Frame(row, width=NAV_ACCENT, bg=c["paper2"])
+            accent.pack(side="left", fill="y")
             icon = self._nav_icon(row, key)
             icon.pack(side="left", padx=NAV_ICON_BOX[1:], pady=7)
             text = tk.Label(
-                row, text=label, font=nav_font, anchor="w",
+                row, text=label, font=_f("Segoe UI", 10), anchor="w",
                 fg=c["text"], bg=c["paper2"], cursor="hand2",
             )
             text.pack(side="left", fill="x", expand=True, pady=7)
-            widgets = [row, icon, text]
+            widgets = [row, accent, icon, text]
             if key == "recovery":
-                self.recovery_badge = tk.Label(
-                    row, text="", font=badge_font,
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.recovery_badge = self._count_pill(row)
                 widgets.append(self.recovery_badge)
             elif key == "delivery":
-                self.delivery_badge = tk.Label(
-                    row, text="", font=badge_font,
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.delivery_badge = self._count_pill(row)
                 widgets.append(self.delivery_badge)
             elif key == "accuracy":
-                self.accuracy_badge = tk.Label(
-                    row, text="", font=badge_font,
-                    fg=c["paper"], bg=c["brand"], padx=NAV_BADGE_PAD, pady=1,
-                    cursor="hand2",
-                )
+                self.accuracy_badge = self._count_pill(row)
                 widgets.append(self.accuracy_badge)
             for widget in widgets:
                 widget.bind("<Button-1>", lambda _e, page=key: self.show_page(page))
-            self.nav_rows[key] = (row, icon, text)
+            self.nav_rows[key] = (row, icon, text, accent)
         self._update_recovery_badge()
         self._update_delivery_badge()
         self._update_accuracy_badge()
@@ -377,21 +377,11 @@ class Hub:
         self.header = tk.Frame(self.content, bg=c["paper"], height=108)
         self.header.pack(fill="x")
         self.header.pack_propagate(False)
-        # Brand wordmark (the diamond-topped F), shipped pre-sized because Tk's
-        # PhotoImage cannot scale. Absent art just leaves the text titles.
-        self._header_logo = None
-        logo_path = os.path.join(self.app.ASSETS_DIR, "flow-wordmark-72.png")
-        if os.path.exists(logo_path):
-            try:
-                self._header_logo = tk.PhotoImage(file=logo_path)
-                tk.Label(
-                    self.header, image=self._header_logo, bg=c["paper"],
-                ).pack(side="left", padx=(26, 0))
-            except tk.TclError:
-                self._header_logo = None
+        # No mark here. The brand sits once, top left in the sidebar; a second
+        # F beside the page title was the same brand said twice, and the two
+        # were not even the same drawing.
         titles = tk.Frame(self.header, bg=c["paper"])
-        titles.pack(side="left", padx=(14, 28) if self._header_logo else 28,
-                    pady=(17, 13))
+        titles.pack(side="left", padx=28, pady=(17, 13))
         self.eyebrow = tk.Label(
             titles, text="FLOW STATE", font=_f("Segoe UI Semibold", 8),
             fg=c["muted"], bg=c["paper"],
@@ -444,82 +434,60 @@ class Hub:
         )
 
     def _brand_block(self):
-        """The wordmark, measured to fit the sidebar.
+        """The stylized F, then the wordmark beside it.
 
-        The sidebar is a hard `SIDEBAR_W`; the fonts are not. Bodoni, Georgia
-        and Segoe UI resolve to different widths on different machines, and to
-        substitutes entirely off Windows - which is how this fitted in every
-        render here and still clipped "LOCAL DICTATION" at both ends on
-        Windows once the sidebar went 230 -> 170. So it is measured against
-        the room available and stepped down until it fits, rather than tuned
-        until it happens to fit on one machine.
+        The mark is the pill's badge - the holofoil F on its obsidian crystal -
+        cut from the same art the overlay draws, so the two cannot drift
+        apart. It replaces a Bodoni "F" set in type, which was never the same
+        mark and which clipped on Windows besides.
 
-        The F carries no `width`: a character-count width is narrower than the
-        Bodoni glyph it has to hold, and a label narrower than its own text
-        clips it centred, taking a bite out of both ends."""
+        The type is not resized to make things fit. The mark is an image, so
+        its width is whatever this asks for: when the sidebar is tight the
+        mark gives up pixels and the words keep theirs. That is the right way
+        round - the wordmark is the thing you read."""
         c = self.colors
         pad = _pad(18, PAGE_PAD)
-        gap = 6
-        room = SIDEBAR_W - 2 * pad - gap
-        mark, title, sub = 31, 13, 8
-        for _step in range(14):
-            fonts = (
-                tkfont.Font(root=self.top, font=_f("Bodoni MT Black", mark, "bold")),
-                tkfont.Font(root=self.top, font=_f("Georgia", title, "bold")),
-                tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", sub)),
-            )
-            need = fonts[0].measure("F") + max(
-                fonts[1].measure("Flow State"),
-                fonts[2].measure("LOCAL DICTATION"),
-            )
-            if need <= room:
-                break
-            mark, title, sub = max(15, mark - 2), max(9, title - 1), max(6, sub - 1)
+        gap = 8
+        title = tkfont.Font(root=self.top, font=_f("Georgia", 13, "bold"))
+        sub = tkfont.Font(root=self.top, font=_f("Segoe UI Semibold", 8))
+        words = max(title.measure("Flow State"), sub.measure("LOCAL DICTATION"))
+        mark = min(BRAND_MARK, SIDEBAR_W - 2 * pad - gap - words)
 
         brand = tk.Frame(self.sidebar, bg=c["paper2"])
         brand.pack(fill="x", padx=pad, pady=(18, 24))
-        tk.Label(
-            brand, text="F", font=fonts[0], fg=c["brand"], bg=c["paper2"],
-        ).pack(side="left")
+        self._brand_mark = None
+        if mark >= BRAND_MARK_MIN:
+            self._brand_mark = self._badge_photo(mark)
+        if self._brand_mark is not None:
+            tk.Label(
+                brand, image=self._brand_mark, bd=0, bg=c["paper2"],
+            ).pack(side="left")
         name = tk.Frame(brand, bg=c["paper2"])
         name.pack(side="left", padx=(gap, 0), pady=(2, 0))
         tk.Label(
-            name, text="Flow State", font=fonts[1], anchor="w",
+            name, text="Flow State", font=title, anchor="w",
             fg=c["text"], bg=c["paper2"],
         ).pack(anchor="w", fill="x", pady=(0, 2))
         tk.Label(
-            name, text="LOCAL DICTATION", font=fonts[2], anchor="w",
+            name, text="LOCAL DICTATION", font=sub, anchor="w",
             fg=c["muted"], bg=c["paper2"],
         ).pack(anchor="w", fill="x")
 
-    def _nav_fonts(self):
-        """The nav label and badge sizes, measured against a row's real room.
+    def _badge_photo(self, size):
+        """The pill's badge as a Tk image, flattened onto the sidebar's paper.
 
-        Same reasoning as the wordmark, and the same failure mode one level
-        down. "Delivery queue" is the widest label and it is one of the three
-        that carries a count, so it is the row that runs out of room first -
-        and when it does Tk shrinks the badge, not the label, so the count
-        silently vanishes instead of the text visibly overflowing. Measure the
-        worst row rather than the average one.
-
-        The worst row is also the selected one: `show_page` swaps the active
-        label to Semibold, which is wider than the face it replaces. Fitting
-        the regular face would leave every row correct until you clicked it."""
-        border = 2                             # Tk's own edge on a bare label
-        room = (SIDEBAR_W - 2 * NAV_ROW_PAD - sum(NAV_ICON_BOX)
-                - sum(NAV_BADGE_GAP) - 2 * NAV_BADGE_PAD - 2 * border)
-        size = 10
-        for _step in range(5):
-            label = tkfont.Font(
-                root=self.top, font=_f("Segoe UI Semibold", size))
-            badge = tkfont.Font(
-                root=self.top, font=_f("Segoe UI Semibold", max(6, size - 2)))
-            widest = max(label.measure(text) for _key, text in self.NAV)
-            if widest + badge.measure("99") <= room:
-                break
-            size -= 1
-        self._nav_size = size
-        return _f("Segoe UI", size), _f("Segoe UI Semibold", max(6, size - 2))
+        Flattened rather than kept transparent because a Tk label cannot show
+        what sits behind a partly transparent pixel, and the badge's rim is
+        soft. Returns None without Pillow or without the art, which leaves the
+        wordmark to stand on its own."""
+        image = flow_pill.build_badge_image(
+            size, self.app.THEME, self.app.ASSETS_DIR, self.colors["paper2"])
+        if image is None:
+            return None
+        try:
+            return ImageTk.PhotoImage(image, master=self.top)
+        except (tk.TclError, ValueError):
+            return None
 
     def _nav_icon(self, parent, key):
         """The sidebar's glyph set.
@@ -689,7 +657,16 @@ class Hub:
         return section
 
     def _row(self, section, title, help_text="", control_factory=None):
+        """One setting. Rows after the first carry a hairline above them.
+
+        The workbench separates rows with `.hub-row + .hub-row` rather than
+        boxing each one, so the rule belongs to the gap and not to the row -
+        which is why the first row in a section does not get one."""
         c = self.colors
+        if getattr(section, "_has_row", False):
+            tk.Frame(section, bg=c["border"], height=1).pack(
+                fill="x", padx=_pad(16, PAGE_PAD))
+        section._has_row = True
         row = tk.Frame(section, bg=c["paper"])
         row.pack(fill="x", padx=_pad(16, PAGE_PAD), pady=_pad(8, ROW_PAD))
         copy = tk.Frame(row, bg=c["paper"])
@@ -758,6 +735,18 @@ class Hub:
     def show_current(self):
         self.show_page(self.current_page)
 
+    def _count_pill(self, row):
+        """A nav count drawn as a rounded pill, the shape the workbench shows.
+
+        A canvas rather than a label: Tk labels are rectangles and the count
+        was shipping as a hard-edged block. It sizes itself to its text in
+        `_show_badge`, since a two-digit count is wider than a one-digit one
+        and a fixed width would either clip or float."""
+        pill = tk.Canvas(row, height=NAV_BADGE_H, bg=self.colors["paper2"],
+                         highlightthickness=0, cursor="hand2")
+        pill.bind("<Button-1>", lambda _e: None)
+        return pill
+
     def _show_badge(self, badge, key, count):
         """Draw a nav count, or take it away.
 
@@ -769,12 +758,23 @@ class Hub:
         the right thing to lose - rather than silently dropping the count."""
         if not (badge and badge.winfo_exists()):
             return
-        if count:
-            badge.configure(text=str(count))
-            badge.pack(side="right", padx=NAV_BADGE_GAP, pady=6,
-                       before=self.nav_rows[key][2])
-        else:
+        if not count:
             badge.pack_forget()
+            return
+        text = str(count)
+        font = _f("Segoe UI Semibold", 8)
+        width = (tkfont.Font(root=self.top, font=font).measure(text)
+                 + 2 * NAV_BADGE_PAD)
+        row_bg = self.nav_rows[key][0].cget("bg")
+        badge.configure(width=width, bg=row_bg)
+        badge.delete("all")
+        _round_rect(badge, 0, 0, width - 1, NAV_BADGE_H - 1,
+                    (NAV_BADGE_H - 1) // 2, fill=self.colors["brand"],
+                    outline="")
+        badge.create_text(width / 2.0, NAV_BADGE_H / 2.0, text=text,
+                          font=font, fill=self.colors["paper"])
+        badge.pack(side="right", padx=NAV_BADGE_GAP, pady=6,
+                   before=self.nav_rows[key][2])
 
     def _update_recovery_badge(self, count=None):
         if count is None:
@@ -807,16 +807,16 @@ class Hub:
         self._show_badge(self.accuracy_badge, "accuracy", count)
     def show_page(self, key):
         self.current_page = key
-        for page, (row, icon, label) in self.nav_rows.items():
+        for page, (row, icon, label, accent) in self.nav_rows.items():
             active = page == key
             bg = self.colors["paper"] if active else self.colors["paper2"]
             fg = self.colors["brand"] if active else self.colors["text"]
             row.configure(bg=bg)
             icon.configure(bg=bg)
+            accent.configure(bg=self.colors["brand"] if active else bg)
             label.configure(
                 bg=bg, fg=fg,
-                font=_f("Segoe UI Semibold" if active else "Segoe UI",
-                        getattr(self, "_nav_size", 10)))
+                font=_f("Segoe UI Semibold" if active else "Segoe UI", 10))
         title = dict(self.NAV)[key]
         if key == "delivery":
             eyebrow = "SAFE INSERTION"

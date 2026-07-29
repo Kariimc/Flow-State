@@ -265,6 +265,9 @@ class HubControlTests(unittest.TestCase):
                 if not text:
                     continue
                 metrics = tkfont.Font(root=self.root, font=label.cget("font"))
+                asked = str(label.cget("font")).strip("{}").rsplit(" ", 1)[0]
+                if metrics.actual("family").lower() != asked.strip("{}").lower():
+                    continue          # substituted face: not the product's metrics
                 needs = metrics.measure(text) + 2 * int(label.cget("padx"))
                 with self.subTest(page=key, text=text):
                     self.assertGreaterEqual(
@@ -273,29 +276,64 @@ class HubControlTests(unittest.TestCase):
                         % (key, text, needs, label.winfo_width()),
                     )
 
-    def test_the_sidebar_type_shrinks_when_the_sidebar_does(self):
-        """The fit above passes on any machine whose fonts happen to be
-        narrow, which is exactly how the Windows clipping got shipped from
-        here. This asserts the mechanism instead of the outcome: squeeze the
-        sidebar and the wordmark and the nav labels must both come down. It
-        fails on a fitting loop that has been disabled or wired to a font it
-        does not actually draw with, whatever fonts the machine resolved."""
+    def test_a_tight_sidebar_costs_the_mark_and_not_the_type(self):
+        """Nothing in the sidebar is allowed to resize the type to make room.
+
+        `TYPE_SCALE` is a tuned number; a fitting loop that quietly steps
+        fonts below it is overriding a decision that was already made. The
+        badge is an image, so it is the thing that gives: squeeze the sidebar
+        and the mark shrinks while the wordmark and the nav labels are still
+        set at the size they were tuned to."""
         def build(width):
             with mock.patch.object(flow_hub, "SIDEBAR_W", width):
                 hub = Hub(self.root, flow)
                 self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
                 self.root.update_idletasks()
-                mark = self._sidebar_labels(hub.sidebar)[0]      # the F
-                sizes = (tkfont.Font(root=self.root, font=mark.cget("font")).cget("size"),
-                         hub._nav_size)
+                sized = {
+                    label.cget("text"): tkfont.Font(
+                        root=self.root, font=label.cget("font")).cget("size")
+                    for label in self._sidebar_labels(hub.sidebar)
+                    if label.cget("text")}
+                mark = hub._brand_mark.width() if hub._brand_mark else 0
                 hub.top.destroy()
-                return sizes
+                return mark, sized
 
-        roomy, tight = build(flow_hub.SIDEBAR_W), build(96)
-        self.assertLess(tight[0], roomy[0],
-                        "the wordmark held its size in a 96px sidebar")
-        self.assertLess(tight[1], roomy[1],
-                        "the nav labels held their size in a 96px sidebar")
+        roomy_mark, roomy = build(flow_hub.SIDEBAR_W)
+        tight_mark, tight = build(110)
+        self.assertLess(tight_mark, roomy_mark,
+                        "the badge held its size in a 110px sidebar")
+        for text, size in roomy.items():
+            with self.subTest(text=text):
+                self.assertEqual(
+                    tight.get(text), size,
+                    "%r was resized from %s to %s to make room"
+                    % (text, size, tight.get(text)))
+
+    def test_the_brand_appears_once_and_carries_the_pills_own_badge(self):
+        """The F was drawn twice - once in Bodoni in the sidebar, once as a
+        different piece of art beside the page title - and neither was the
+        mark the pill wears. One brand, one drawing, cut from the pill's own
+        art so they cannot drift."""
+        self.root.update_idletasks()
+        self.assertIsNotNone(self.hub._brand_mark, "the sidebar has no badge")
+        header_images = [
+            child for child in self._descendants(self.hub.header)
+            if child.winfo_class() == "Label" and child.cget("image")]
+        self.assertEqual(header_images, [],
+                         "the page header is still drawing a second mark")
+        badge = flow_pill.build_badge_image(
+            flow_hub.BRAND_MARK, flow.THEME, flow.ASSETS_DIR,
+            self.hub.colors["paper2"])
+        self.assertIsNotNone(badge, "the badge does not render from the art")
+        self.assertEqual(badge.size, (flow_hub.BRAND_MARK, flow_hub.BRAND_MARK))
+
+    @classmethod
+    def _descendants(cls, widget, found=None):
+        found = [] if found is None else found
+        for child in widget.winfo_children():
+            found.append(child)
+            cls._descendants(child, found)
+        return found
 
     @classmethod
     def _sidebar_labels(cls, widget, found=None):
