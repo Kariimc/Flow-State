@@ -35,6 +35,7 @@ import os
 # re-export at a different resolution still lands in the right place.
 PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
 BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
+BADGE_CROP = 1.06          # crop past the badge's rim so it keeps its edge
 SPLIT_LEFT = 0.313                         # left slice ends here (past the badge)
 SPLIT_RIGHT = 0.802                        # right slice starts here
 CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
@@ -331,6 +332,73 @@ def _holofoil(rgb, size, skip=None):
     return out.astype(np.int16)
 
 
+def _finished_art(theme, assets_dir):
+    """The art with its painted waveform erased, its F in holofoil and its
+    crystal recut in obsidian - the shared front half of both renderers."""
+    import numpy as np
+    from PIL import Image
+
+    path = art_path(theme, assets_dir)
+    if not os.path.exists(path):
+        return None
+    art = Image.open(path).convert("RGBA")
+    aw, ah = art.size
+    a = np.asarray(art).astype(np.int16)
+    rgb, alpha = a[:, :, :3], a[:, :, 3]
+    sat = rgb.max(axis=2) - rgb.min(axis=2)
+    clean = _flatten_panel(rgb, sat, (aw, ah))
+    gem = _gem_mask((aw, ah))
+    if HOLO_BLEND > 0:
+        clean = _holofoil(clean, (aw, ah), skip=gem)
+    clean = _obsidian(clean, (aw, ah), gem)
+    return Image.fromarray(np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
+
+
+def build_badge_image(size, theme, assets_dir, bg):
+    """Just the F badge, at `size` px square, flattened onto `bg`.
+
+    The same holofoil F and obsidian crystal the pill carries, cut out of the
+    same art so the two marks cannot drift apart. `bg` is an "#rrggbb" string
+    rather than an alpha channel because this sits on a Tk label, and a label
+    cannot show what is behind a partly transparent pixel.
+
+    Returns None when the art or Pillow is missing, which is the caller's cue
+    to fall back to type."""
+    cache_key = ("badge", size, theme_name(theme), assets_dir, bg)
+    if cache_key in _IMAGE_CACHE:
+        return _IMAGE_CACHE[cache_key]
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    try:
+        flat = _finished_art(theme, assets_dir)
+        if flat is None:
+            return None
+        aw, ah = flat.size
+        bx, by, br = BADGE[0] * aw, BADGE[1] * ah, BADGE[2] * ah
+        reach = br * BADGE_CROP
+        crop = flat.crop((round(bx - reach), round(by - reach),
+                          round(bx + reach), round(by + reach)))
+        crop = crop.resize((size, size), Image.LANCZOS)
+        # The badge is round and the crop is square, so its corners carry the
+        # pill's paper. On the pill that paper is the background; here it is a
+        # visible tile behind the disc, so cut it away.
+        big = size * 4                        # oversampled, then averaged down
+        disc = Image.new("L", (big, big), 0)
+        ImageDraw.Draw(disc).ellipse(
+            (0, 0, big - 1, big - 1), fill=255)
+        disc = disc.resize((size, size), Image.LANCZOS)
+        paper = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
+        out = Image.new("RGB", (size, size), paper)
+        out.paste(crop, (0, 0), disc)
+        image = out
+    except (OSError, ValueError):
+        return None
+    _IMAGE_CACHE[cache_key] = image
+    return image
+
+
 def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
     """The pill at overlay size, already composited onto the transparency key.
 
@@ -348,19 +416,10 @@ def build_pill_image(width, height, theme, assets_dir, key=KEY_COLOR):
     if not os.path.exists(path):
         return None
     try:
-        art = Image.open(path).convert("RGBA")
-        aw, ah = art.size
-        a = np.asarray(art).astype(np.int16)
-        rgb, alpha = a[:, :, :3], a[:, :, 3]
-        sat = rgb.max(axis=2) - rgb.min(axis=2)
-        clean = _flatten_panel(rgb, sat, (aw, ah))
-        gem = _gem_mask((aw, ah))
-        if HOLO_BLEND > 0:
-            clean = _holofoil(clean, (aw, ah), skip=gem)
-        clean = _obsidian(clean, (aw, ah), gem)
-        flat = Image.fromarray(
-            np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
-
+        flat = _finished_art(theme, assets_dir)
+        if flat is None:
+            return None
+        aw, ah = flat.size
         scale = height / ah
         lo, hi = int(SPLIT_LEFT * aw), int(SPLIT_RIGHT * aw)
         left_w = max(1, round(lo * scale))
