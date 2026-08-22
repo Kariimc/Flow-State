@@ -62,7 +62,7 @@ PRE_ROLL = 0.5          # seconds of audio kept from BEFORE you press the key
 HOLD_THRESHOLD = 0.5    # held longer than this = walkie-talkie mode
 AUTO_STOP = 1.5         # tap mode: seconds of silence that end the recording (0 = off)
 MAX_RECORD = 45         # hard cap in seconds for hold/tap mode (continuous has none)
-IDLE_FADE = 15          # seconds of idle before the pill rests
+IDLE_FADE = 20          # seconds of idle before the pill rests
 HISTORY_FILE = "history.txt"        # every transcript is appended here ("" to disable)
 DICTIONARY_FILE = "dictionary.txt"  # your words & shortcuts, see the file itself
 TYPE_DELAY = 0.005      # only used when INJECTION = "type"
@@ -73,10 +73,10 @@ MICROPHONE = None       # None = system default, otherwise a sounddevice index
 SOUND_CUES = True
 SAVE_AUDIO = True       # retain WAV audio beside searchable history
 HISTORY_DAYS = 30       # 0 = keep forever
-THEME = "light"         # light or dark Hub theme (also picks the pill art)
+THEME = "dark"          # light or dark Hub theme (also picks the pill art)
 WAVE_STYLE = "curves"   # pill waveform: see flow_pill.STYLE_KEYS
 IDLE_REST = "minimize"  # after IDLE_FADE: "minimize" to the F, or "fade" away
-REST_SCALE = 0.8        # resting pill height, as a fraction of the bar's
+REST_SCALE = 1          # resting pill height, as a fraction of the bar's
 OPEN_HUB = False        # show the Hub after startup
 CORRECTION_MODE = "always_review"  # always_review, after_2_matches, or manual_only
 # ----------------------------------------------------------
@@ -2038,7 +2038,7 @@ class Overlay:
     selected. Stays visible after use and fades away after IDLE_FADE seconds.
     Drag to move; snaps to screen anchors; never steals keyboard focus."""
 
-    W, H = 125, 18
+    W, H = 150, 23
     POLL_MS = 20
     REST_MS = 220           # one step of the shrink into, or out of, rest
     CURVE_SPEED = [0.10, -0.14, 0.17, -0.21, 0.26, -0.31]

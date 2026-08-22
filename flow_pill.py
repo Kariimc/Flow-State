@@ -55,7 +55,7 @@ WAVE_BAND = (0.117, 0.910)                 # top and bottom, of pill height
 # The waveform runs from the badge to the paper's far end, so it reads as one
 # continuous trace rather than a short dash floating in the middle. Only the
 # badge holds it off, by this much of the pill's height.
-WAVE_PAD = 0.07
+WAVE_PAD = 0.05
 
 # Holofoil on the badge's F. HOLO_CYCLES is how many bands of colour cross
 # the mark, HOLO_GRAIN the finer diffraction on top, HOLO_ANGLE the direction
