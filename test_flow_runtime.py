@@ -640,19 +640,58 @@ class DeliveryTests(unittest.TestCase):
                 reach = np.hypot(xs - badge[0], ys - badge[1])
                 self.assertLessEqual(float(reach.max()), badge[2])
 
-    def test_the_resting_pill_is_only_wide_enough_for_the_badge(self):
+    def test_resting_is_the_badge_alone_at_the_bar_s_own_height(self):
+        """Rest used to be the art squeezed until only its two caps were
+        left: a small stadium, and shorter than the bar as well. Shrinking
+        into it changed width, height and outline at once, which reads as one
+        shape being swapped for another rather than the pill closing.
+
+        Square, at the bar's own height, means only the width moves."""
         assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
                               "assets")
         w, h = flow_pill.rest_size(flow.Overlay.H * flow.REST_SCALE,
                                    "light", assets)
+        self.assertEqual(w, h, "the resting badge is not square")
+        self.assertEqual(h, flow.Overlay.H,
+                         "resting changes the pill's height, so the shrink "
+                         "is not a straight slide")
         self.assertLess(w, flow.Overlay.W / 2)
-        self.assertLess(h, flow.Overlay.H)
-        _panel, badge = flow_pill.pill_layout(w, h)
-        # the badge is the whole point of the resting pill, so it has to fit
-        # inside it with the caps still intact
-        self.assertGreater(badge[0] - badge[2], 0)
-        self.assertLess(badge[0] + badge[2], w)
-        self.assertGreater(2 * badge[2], h * 0.7)
+
+        # and what it draws is the badge, cut to its disc rather than a pill
+        rest = flow_pill.build_rest_image(h, "light", assets)
+        self.assertIsNotNone(rest, "the resting badge does not render")
+        self.assertEqual(rest.size, (h, h))
+        keyed = tuple(int(flow_pill.KEY_COLOR[i:i + 2], 16) for i in (1, 3, 5))
+        pixels = rest.convert("RGB")
+        for corner in ((0, 0), (h - 1, 0), (0, h - 1), (h - 1, h - 1)):
+            with self.subTest(corner=corner):
+                self.assertEqual(pixels.getpixel(corner), keyed,
+                                 "a corner is painted, so this is not a disc")
+        self.assertNotEqual(pixels.getpixel((h // 2, h // 2)), keyed,
+                            "the middle is transparent, so there is no badge")
+
+    def test_the_key_colour_is_never_left_visible(self):
+        """`-transparentcolor` is Windows-only and is not always honoured.
+        Wherever it is not, every pixel of the key is drawn - an #ff00ff box
+        around the pill, which is far worse than a square of neutral. So the
+        pill keys to the neutral in that case instead, and the magenta is
+        only ever used when it is actually going to disappear."""
+        self.assertNotEqual(flow_pill.FALLBACK_KEY, flow_pill.KEY_COLOR)
+        rgb = tuple(int(flow_pill.FALLBACK_KEY[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertLess(max(rgb) - min(rgb), 12,
+                        "the fallback key is not neutral")
+
+        assets = os.path.join(os.path.dirname(os.path.abspath(flow.__file__)),
+                              "assets")
+        for key in (flow_pill.KEY_COLOR, flow_pill.FALLBACK_KEY):
+            with self.subTest(key=key):
+                want = tuple(int(key[i:i + 2], 16) for i in (1, 3, 5))
+                rest = flow_pill.build_rest_image(24, "light", assets, key=key)
+                self.assertEqual(rest.convert("RGB").getpixel((0, 0)), want,
+                                 "the corner is not the key it was asked for")
+                bar = flow_pill.build_pill_image(90, 18, "light", assets,
+                                                 key=key)
+                self.assertEqual(bar.convert("RGB").getpixel((0, 0)), want)
 
     def test_delivery_precedes_history_and_survives_history_failure(self):
         calls = []

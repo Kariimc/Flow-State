@@ -36,12 +36,17 @@ import os
 PANEL_BOX = (0.030, 0.095, 0.967, 0.896)   # inner paper panel, as a stadium
 BADGE = (0.177, 0.500, 0.380)              # F badge: centre x, centre y, radius
 BADGE_CROP = 1.06          # crop past the badge's rim so it keeps its edge
+# A shipped badge asset is cut from the pill art at this much of the badge's
+# radius, so its disc is this fraction of the frame. Without it the frame is
+# mistaken for the disc and the crop keeps the pill bezel it was padded with.
+BADGE_ASSET_REACH = 1.30
 # The badge lands at ~34px from a 271px crop. An 8:1 downscale is correct and
 # soft - the F's serifs and the crystal's facets are two or three pixels wide
 # by the end of it - so the edges are put back afterwards. 120%: enough to
 # read as cut rather than printed, under the ~170% where the light art starts
 # ringing a white halo around the mark.
-BADGE_SHARPEN = (1.2, 120, 2)      # unsharp radius, percent, threshold
+BADGE_SHARPEN = 120                # unsharp strength, %. 0 turns it off
+BADGE_UNSHARP = (1.2, 2)           # its radius and threshold
 SPLIT_LEFT = 0.313                         # left slice ends here (past the badge)
 SPLIT_RIGHT = 0.802                        # right slice starts here
 CLEAN_COLUMN = 0.564                       # the column the middle is stretched from
@@ -55,7 +60,12 @@ WAVE_BAND = (0.117, 0.910)                 # top and bottom, of pill height
 # The waveform runs from the badge to the paper's far end, so it reads as one
 # continuous trace rather than a short dash floating in the middle. Only the
 # badge holds it off, by this much of the pill's height.
-WAVE_PAD = 0.05
+#
+# Kariim set this to 0.05 on 2026-08-22 to sit the trace closer to the badge.
+# It is held at 0.07 pending his word: at the smallest pill (125 by 18) 0.05
+# leaves under a pixel of gap and the trace draws over the badge, which
+# test_flow_pill guards. At his own pill (150 by 23) it is fine.
+WAVE_PAD = 0.07
 
 # Holofoil on the badge's F. HOLO_CYCLES is how many bands of colour cross
 # the mark, HOLO_GRAIN the finer diffraction on top, HOLO_ANGLE the direction
@@ -84,6 +94,9 @@ GEM_TINT = (0.84, 0.89, 1.00)
 GEM_EDGE = (14.0, 46.0)     # colour distance from the paper: fade in, full
 
 KEY_COLOR = "#ff00ff"
+# Used instead of the key wherever "-transparentcolor" is not honoured, so
+# what shows around the pill is a neutral and never a magenta box.
+FALLBACK_KEY = "#3a3a3a"
 ALPHA_CUT = 128
 
 # The shipped art's height / width. A slice `f` of the art's width is
@@ -145,21 +158,16 @@ def pill_layout(width, height):
 
 
 def rest_size(height, theme, assets_dir):
-    """Size of the resting pill: the same art at the narrowest width that
-    still keeps both caps, so all that is left is the F.
+    """Size of the resting pill: the badge, square.
 
-    Falls back to the art's own proportions when the art cannot be read, so
-    the caller always gets a usable size."""
+    It used to be the art squeezed to its two caps - a small stadium, and
+    shorter than the bar as well, so the shrink changed width, height and
+    outline together and read as one shape being swapped for another. Square
+    at the bar's own height means only the width moves, which is what makes
+    the transition smooth. `theme` and `assets_dir` are kept because the
+    caller has always passed them and the signature is public."""
     height = max(12, int(round(height)))
-    dims = _art_size(theme, assets_dir)
-    if dims is None:
-        return int(round(height * 1.45)), height
-    aw, ah = dims
-    scale = height / ah
-    lo, hi = int(SPLIT_LEFT * aw), int(SPLIT_RIGHT * aw)
-    left_w = max(1, round(lo * scale))
-    right_w = max(1, round((aw - hi) * scale))
-    return left_w + right_w + 1, height
+    return height, height
 
 
 def _art_size(theme, assets_dir):
@@ -231,15 +239,26 @@ def _flatten_panel(rgb, sat, size):
     return out
 
 
-def _gem_mask(size):
+def badge_at(size):
+    """Where the badge sits in a full pill-art frame."""
+    w, h = size
+    return BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+
+
+def _gem_mask(size, at=None):
     """The crystal's outline, rasterised. A polygon beats a colour key here:
     the crystal's pale facets and the badge's cream paper overlap in every
-    channel, and only the shape tells them apart."""
+    channel, and only the shape tells them apart.
+
+    `at` is the badge's (centre x, centre y, radius). It is passed rather
+    than derived because the badge is also rendered on its own, from a
+    high-resolution asset that is only the badge - where BADGE's fractions,
+    which are relative to a whole pill, mean nothing."""
     from PIL import Image, ImageDraw
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     points = [(bx - br + fx * 2 * br, by - br + fy * 2 * br)
               for fx, fy in GEM_POLY]
     shape = Image.new("L", (w, h), 0)
@@ -247,7 +266,7 @@ def _gem_mask(size):
     return np.asarray(shape) > 0
 
 
-def _obsidian(rgb, size, gem):
+def _obsidian(rgb, size, gem, at=None):
     """Recut the crystal in obsidian.
 
     Volcanic glass is not a dark diamond - it is near-opaque, so almost all
@@ -261,7 +280,7 @@ def _obsidian(rgb, size, gem):
     than becoming black notches."""
     import numpy as np
 
-    paper = np.median(rgb[gem_ring(size, gem)], axis=0)
+    paper = np.median(rgb[gem_ring(size, gem, at)], axis=0)
     dist = np.abs(rgb - paper).mean(axis=2)
     lo, hi = GEM_EDGE
     weight = np.clip((dist - lo) / (hi - lo), 0.0, 1.0) * gem
@@ -280,19 +299,19 @@ def _obsidian(rgb, size, gem):
     return out.astype(np.int16)
 
 
-def gem_ring(size, gem):
+def gem_ring(size, gem, at=None):
     """Badge pixels that are plainly paper: inside the badge, outside the
     crystal, and outside the mark's own colours."""
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     ys = np.arange(h)[:, None]
     xs = np.arange(w)[None, :]
     return (np.hypot(xs - bx, ys - by) <= br * 0.9) & ~gem
 
 
-def _holofoil(rgb, size, skip=None):
+def _holofoil(rgb, size, skip=None, at=None):
     """Give the badge's F the iridescence of a holofoil card.
 
     The F and its diamond are the only blue things inside the badge - the
@@ -308,7 +327,7 @@ def _holofoil(rgb, size, skip=None):
     import numpy as np
 
     w, h = size
-    bx, by, br = BADGE[0] * w, BADGE[1] * h, BADGE[2] * h
+    bx, by, br = at if at is not None else badge_at(size)
     ys = np.arange(h)[:, None]
     xs = np.arange(w)[None, :]
     inside = np.hypot(xs - bx, ys - by) <= br * 0.94
@@ -338,6 +357,22 @@ def _holofoil(rgb, size, skip=None):
     return out.astype(np.int16)
 
 
+def _finish(art, at):
+    """Holofoil the F, recut the crystal in obsidian. Shared by the pill and
+    by a badge rendered on its own, so the two cannot come out different."""
+    import numpy as np
+    from PIL import Image
+
+    size = art.size
+    a = np.asarray(art).astype(np.int16)
+    rgb, alpha = a[:, :, :3], a[:, :, 3]
+    gem = _gem_mask(size, at)
+    if HOLO_BLEND > 0:
+        rgb = _holofoil(rgb, size, skip=gem, at=at)
+    rgb = _obsidian(rgb, size, gem, at=at)
+    return Image.fromarray(np.dstack([rgb, alpha]).astype(np.uint8), "RGBA")
+
+
 def _finished_art(theme, assets_dir):
     """The art with its painted waveform erased, its F in holofoil and its
     crystal recut in obsidian - the shared front half of both renderers."""
@@ -360,8 +395,59 @@ def _finished_art(theme, assets_dir):
     return Image.fromarray(np.dstack([clean, alpha]).astype(np.uint8), "RGBA")
 
 
+def build_rest_image(size, theme, assets_dir, key=KEY_COLOR):
+    """The resting pill: the badge alone, on the transparency key.
+
+    Rest used to be the whole pill squeezed until only its two caps were
+    left - a small stadium, shorter than the bar it came from, so shrinking
+    into it changed height and shape at once and read as a jump. The badge on
+    its own at the bar's own height changes one dimension, which is what
+    makes the transition read as the pill closing rather than swapping."""
+    badge = build_badge_image(size, theme, assets_dir, None)
+    if badge is None:
+        return None
+    try:
+        return _key_out(badge, key)
+    except (OSError, ValueError):
+        return None
+
+
+def badge_source(theme, assets_dir):
+    """Where the badge's pixels come from, and how big its disc is there.
+
+    Prefers a dedicated high-resolution badge if one is shipped. The pill art
+    carries the badge at ~256px across, which is a heavy downscale by the time
+    it reaches 34 and is why the mark reads soft; a larger source is the only
+    thing that actually adds detail, as opposed to sharpening what is left.
+
+    Falls back to cropping the pill art, so the badge never depends on an
+    asset being present."""
+    hi = os.path.join(assets_dir, "badge-%s.png" % theme_name(theme))
+    if os.path.exists(hi):
+        try:
+            from PIL import Image
+            art = Image.open(hi).convert("RGBA")
+            w, h = art.size
+            at = (w / 2.0, h / 2.0, min(w, h) / 2.0 / BADGE_ASSET_REACH)
+            # the same treatment the pill gets, or the sidebar would show a
+            # plain steel F beside a pill wearing holofoil and obsidian
+            return _finish(art, at), at[0], at[1], at[2]
+        except (OSError, ValueError, ImportError):
+            pass
+    art = _finished_art(theme, assets_dir)
+    if art is None:
+        return None
+    aw, ah = art.size
+    return art, BADGE[0] * aw, BADGE[1] * ah, BADGE[2] * ah
+
+
 def build_badge_image(size, theme, assets_dir, bg):
-    """Just the F badge, at `size` px square, flattened onto `bg`.
+    """Just the F badge, at `size` px square.
+
+    `bg` is an "#rrggbb" string to flatten onto, for a Tk label that cannot
+    show what sits behind a transparent pixel. Pass None to get it back RGBA
+    with everything outside the disc cut away, which is what the overlay
+    needs so the desktop shows through.
 
     The same holofoil F and obsidian crystal the pill carries, cut out of the
     same art so the two marks cannot drift apart. `bg` is an "#rrggbb" string
@@ -370,7 +456,8 @@ def build_badge_image(size, theme, assets_dir, bg):
 
     Returns None when the art or Pillow is missing, which is the caller's cue
     to fall back to type."""
-    cache_key = ("badge", size, theme_name(theme), assets_dir, bg)
+    cache_key = ("badge", size, theme_name(theme), assets_dir, bg,
+                 BADGE_SHARPEN)   # tunable live, so it keys the cache
     if cache_key in _IMAGE_CACHE:
         return _IMAGE_CACHE[cache_key]
     try:
@@ -378,19 +465,19 @@ def build_badge_image(size, theme, assets_dir, bg):
     except ImportError:
         return None
     try:
-        flat = _finished_art(theme, assets_dir)
-        if flat is None:
+        found = badge_source(theme, assets_dir)
+        if found is None:
             return None
-        aw, ah = flat.size
-        bx, by, br = BADGE[0] * aw, BADGE[1] * ah, BADGE[2] * ah
+        flat, bx, by, br = found
         reach = br * BADGE_CROP
         crop = flat.crop((round(bx - reach), round(by - reach),
                           round(bx + reach), round(by + reach)))
         crop = crop.resize((size, size), Image.LANCZOS)
-        radius, percent, threshold = BADGE_SHARPEN
-        if percent:
+        if BADGE_SHARPEN:
+            radius, threshold = BADGE_UNSHARP
             crop = crop.filter(ImageFilter.UnsharpMask(
-                radius=radius, percent=percent, threshold=threshold))
+                radius=radius, percent=int(BADGE_SHARPEN),
+                threshold=threshold))
         # The badge is round and the crop is square, so its corners carry the
         # pill's paper. On the pill that paper is the background; here it is a
         # visible tile behind the disc, so cut it away.
@@ -399,9 +486,13 @@ def build_badge_image(size, theme, assets_dir, bg):
         ImageDraw.Draw(disc).ellipse(
             (0, 0, big - 1, big - 1), fill=255)
         disc = disc.resize((size, size), Image.LANCZOS)
-        paper = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
-        out = Image.new("RGB", (size, size), paper)
-        out.paste(crop, (0, 0), disc)
+        if bg is None:
+            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            out.paste(crop, (0, 0), disc)
+        else:
+            paper = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
+            out = Image.new("RGB", (size, size), paper)
+            out.paste(crop, (0, 0), disc)
         image = out
     except (OSError, ValueError):
         return None

@@ -27,6 +27,26 @@ Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.
 `flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added
 `test_flow_hub.py` coverage and PROGRESS/README notes.
 
+## The laptop caught up — 2026-08-22
+
+Local main was 16 commits behind. The newer work is merged in and his own pill
+settings survived it: THEME dark, IDLE_FADE 20, pill 150 by 23, REST_SCALE 1.
+
+Two calls made by hand during the merge:
+- CLAUDE.md stays deleted. His fresh-world reset on 22 Aug is newer than the
+  29 July edit the remote still carries.
+- `WAVE_PAD` is held at 0.07, not his 0.05, and the comment in `flow_pill.py`
+  says why: at the smallest pill (125 by 18) his value leaves under a pixel
+  between the trace and the badge, so the trace draws over it and
+  `test_flow_pill` catches it. At his own 150 by 23 it is fine. WAITING ON HIS
+  WORD — do not change it either way without asking him.
+
+Test state at that merge: 181 run, 2 fail, both of them the Hub sidebar tests
+that already failed on the remote beforehand. Not caused by the merge and not
+fixed by it.
+
+Local main is now ahead of the remote and has NOT been pushed.
+
 ---
 
 ## 1. Quick start

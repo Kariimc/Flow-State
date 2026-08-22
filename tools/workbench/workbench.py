@@ -66,6 +66,7 @@ KNOBS = [
         (flow_hub, "GRID_STEP",      "Graph paper",      int,   6, 40, 1),
         (flow_hub, "BRAND_MARK",     "Badge size",       int,   16, 64, 1),
         (flow_hub, "NAV_ACCENT",     "Selected rule",    int,   0, 8, 1),
+        (flow_pill, "BADGE_SHARPEN", "Badge sharpen %",  int,   0, 250, 5),
     ]),
     ("Pill", [
         (flow.Overlay, "W",          "Pill width",       int,   80, 320, 1),

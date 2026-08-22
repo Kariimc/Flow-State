@@ -4,14 +4,20 @@ __pycache__/
 *.pyc
 
 # Editor / tooling local state
-.claude/
+.claude/*
+# except the verify config, which tells the global stop hook how to check
+# this repo - it has to travel or the hook has to be set up by hand
+!.claude/verify.json
 .vscode/
 .idea/
 
 # Personal & generated runtime data — never commit
 history.txt
 history.jsonl
-settings.json
+# rooted: a bare `settings.json` matches at every depth, and silently ate
+# tools/agent-rules/global/settings.json - `git add -A` said nothing and the
+# install it belonged to would have 404'd on the user
+/settings.json
 overlay_pos.txt
 data/
 

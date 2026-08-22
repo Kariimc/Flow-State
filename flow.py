@@ -76,7 +76,7 @@ HISTORY_DAYS = 30       # 0 = keep forever
 THEME = "dark"          # light or dark Hub theme (also picks the pill art)
 WAVE_STYLE = "curves"   # pill waveform: see flow_pill.STYLE_KEYS
 IDLE_REST = "minimize"  # after IDLE_FADE: "minimize" to the F, or "fade" away
-REST_SCALE = 1          # resting pill height, as a fraction of the bar's
+REST_SCALE = 1          # resting badge height, as a fraction of the bar's
 OPEN_HUB = False        # show the Hub after startup
 CORRECTION_MODE = "always_review"  # always_review, after_2_matches, or manual_only
 # ----------------------------------------------------------
@@ -2081,13 +2081,21 @@ class Overlay:
         # everything magenta becomes see-through -> true rounded pill.
         # Windows only; elsewhere the key colour just shows as magenta, which
         # is what the workbench sees when it is run off Windows.
+        # If the key cannot be made transparent, it must not be the key: an
+        # #ff00ff square around the pill is worse than a square of desktop
+        # grey, and it is what shows up wherever this attribute is not
+        # honoured. So the fallback keys to a neutral instead of to magenta.
+        self.key = flow_pill.KEY_COLOR
         try:
             self.root.attributes("-transparentcolor", flow_pill.KEY_COLOR)
+            if self.root.attributes("-transparentcolor") not in (
+                    flow_pill.KEY_COLOR, flow_pill.KEY_COLOR.lower()):
+                raise tk.TclError("not honoured")
         except tk.TclError:
-            pass
-        self.root.configure(bg=flow_pill.KEY_COLOR)
+            self.key = flow_pill.FALLBACK_KEY
+        self.root.configure(bg=self.key)
         self.canvas = tk.Canvas(self.root, width=self.W, height=self.H + 3,
-                                bg=flow_pill.KEY_COLOR, highlightthickness=0)
+                                bg=self.key, highlightthickness=0)
         self.canvas.pack()
         self.canvas.bind("<ButtonPress-1>", self._drag_start)
         self.canvas.bind("<B1-Motion>", self._drag_move)
@@ -2151,8 +2159,15 @@ class Overlay:
     def _draw_pill(self):
         """The brand art at bar size, or the drawn pill if it is unavailable."""
         self._art_items = []
-        image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
-                                           self.theme, ASSETS_DIR)
+        if self.resting:
+            # the badge alone, no pill around it - see flow_pill.rest_size
+            image = flow_pill.build_rest_image(
+                min(self.cur_w, self.cur_h), self.theme, ASSETS_DIR,
+                key=self.key)
+        else:
+            image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
+                                               self.theme, ASSETS_DIR,
+                                               key=self.key)
         if image is not None:
             try:
                 from PIL import ImageTk
@@ -2171,7 +2186,12 @@ class Overlay:
                     gx, self.panel.y0 + 1, gx, self.panel.y1 - 1, fill=grid))
         # State lives on a ring around the F badge: the art owns the badge, so
         # recolouring a ring keeps the brand mark and still reads at a glance.
-        bx, by, br = self.badge
+        if self.resting:
+            side = min(self.cur_w, self.cur_h)
+            bx = by = side / 2.0
+            br = side / 2.0 - 1.0
+        else:
+            bx, by, br = self.badge
         self._ring = self.canvas.create_oval(
             bx - br, by - br, bx + br, by + br,
             outline=self.DOTS["idle"], width=1.2,
