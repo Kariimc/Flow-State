@@ -9,7 +9,7 @@ The reliability bundle and waveform text fix are on `main`. The app is split
 across `flow.py` (runtime), `flow_features.py` (durable data and text features),
 `flow_pill.py` (pill art and waveform styles), `flow_hub.py` (Hub UI), and
 `flow_platform.py` (every call only one operating system can answer). The
-verified suite contains 221 tests, including 27 native Tk page/button tests, 25 platform-layer tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
+verified suite contains 226 tests, including 27 native Tk page/button tests, 25 platform-layer tests, 5 focus tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
 exact commit, measurements, and current next action.
 
 ## Set Up Another Windows PC

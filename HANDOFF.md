@@ -14,9 +14,10 @@ Appearance setting, the badge carries a holofoil F and an obsidian crystal with
 a red ring while the microphone is open, the Hub is retuned with a redrawn icon
 family, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
-`waveform.png`. 221 tests pass, including 27 native Tk Hub tests, 30
-`test_flow_pill.py` tests, 25 platform-layer tests and 4 installer tests; all
-nineteen Python, test, benchmark, tool and packaging files compile.
+`waveform.png`. 226 tests pass, including 27 native Tk Hub tests, 30
+`test_flow_pill.py` tests, 25 platform-layer tests, 5 focus tests and 4
+installer tests; all twenty Python, test, benchmark, tool and packaging files
+compile.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
@@ -393,8 +394,8 @@ before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
 The formal suite is `test_flow_features.py`, `test_flow_hub.py`,
 `test_flow_runtime.py`, `test_flow_pill.py`, `test_flow_platform.py`,
-`test_shot.py`, `test_workbench.py` and `test_installer.py`. Run all 221 tests
-in one process
+`test_flow_focus.py`, `test_shot.py`, `test_workbench.py` and
+`test_installer.py`. Run all 226 tests in one process
 from the repository root:
 
 ```powershell
@@ -447,8 +448,8 @@ Committed:
   can answer, behind one interface, so a second OS is a subclass and not an
   edit spread over thirty call sites.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py`, `test_flow_platform.py`, `test_shot.py`,
-  `test_workbench.py`, `test_installer.py` — 221 tests.
+  `test_flow_pill.py`, `test_flow_platform.py`, `test_flow_focus.py`,
+  `test_shot.py`, `test_workbench.py`, `test_installer.py` — 226 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `tools/workbench/` — the layout workbench: a control panel that opens beside
   the real `flow_hub.Hub`, rebuilt as you move a slider, with **Apply to

@@ -164,8 +164,8 @@ capture is available when Windows exposes a Stereo Mix input device.
 
 ## Performance Check
 
-The current suite contains 221 tests, including 27 native Tk page/button
-tests and 25 platform-layer tests. Run it in one process before and after a code change:
+The current suite contains 226 tests, including 27 native Tk page/button
+tests, 25 platform-layer tests and 5 focus tests. Run it in one process before and after a code change:
 
 ```powershell
 .venv\Scripts\python.exe -m unittest -v
