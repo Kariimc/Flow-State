@@ -7,8 +7,9 @@ Windows PC. The private repository is `github.com/Kariimc/Flow-State`.
 
 The reliability bundle and waveform text fix are on `main`. The app is split
 across `flow.py` (runtime), `flow_features.py` (durable data and text features),
-`flow_pill.py` (pill art and waveform styles), and `flow_hub.py` (Hub UI). The
-verified suite contains 196 tests, including 27 native Tk page/button tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
+`flow_pill.py` (pill art and waveform styles), `flow_hub.py` (Hub UI), and
+`flow_platform.py` (every call only one operating system can answer). The
+verified suite contains 221 tests, including 27 native Tk page/button tests, 25 platform-layer tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
 exact commit, measurements, and current next action.
 
 ## Set Up Another Windows PC
@@ -54,8 +55,9 @@ newer `data/` folder blindly.
 ```powershell
 .venv\Scripts\python.exe -m unittest -v
 .venv\Scripts\python.exe -m py_compile flow.py flow_features.py flow_hub.py `
+  flow_pill.py flow_platform.py `
   test_flow_features.py test_flow_hub.py test_flow_runtime.py `
-  benchmark_flow.py native_delivery_benchmark.py
+  test_flow_platform.py benchmark_flow.py native_delivery_benchmark.py
 ```
 
 4. Launch one instance and verify `--hub` reaches it through IPC.
@@ -64,8 +66,10 @@ newer `data/` folder blindly.
 
 ## Current Next Action
 
-Phase 1 of `PLAN.md`, in a fresh session: the platform layer. Read `PLAN.md`
-in full first. Phase 0 is done and its proof is recorded there.
+Phase 2 of `PLAN.md`, in a fresh session: Linux on X11. Read `PLAN.md` in full
+first. Phases 0 and 1 are done and their proof is recorded there. Phase 2 is
+the first subclass of `flow_platform.Platform`; nothing runs on Kariim's
+machine until it has run on a throwaway box first.
 
 No repository work remains from the ten-feature reliability bundle. Do not
 install competitor desktop apps unless Kariim explicitly chooses a same-machine

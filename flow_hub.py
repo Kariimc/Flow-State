@@ -11,7 +11,6 @@ import os
 import threading
 import time
 import tkinter as tk
-import winsound
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
@@ -20,6 +19,7 @@ import pyperclip
 from PIL import Image, ImageTk
 
 import flow_pill
+from flow_platform import PLATFORM
 
 
 LIGHT = {
@@ -525,32 +525,22 @@ class Hub:
     def _pixel_scale(self):
         """Device pixels per logical pixel: 1.0 at 96 DPI, 1.5 at 144.
 
-        Windows is asked directly, because Tk's own `scaling` reports 1.333
-        on most Windows setups no matter what the display is actually set to.
-        Trusting it means never detecting a scaled display at all, which is
-        why the first attempt at this changed nothing on a 150% screen."""
+        The platform layer is asked directly, because Tk's own `scaling`
+        reports 1.333 on most Windows setups no matter what the display is
+        actually set to. Trusting it means never detecting a scaled display at
+        all, which is why the first attempt at this changed nothing on a 150%
+        screen."""
         try:
-            import ctypes
-            user32 = ctypes.windll.user32
-            hwnd = self.top.winfo_id()
-            dpi = 0
-            if hasattr(user32, "GetDpiForWindow"):
-                dpi = user32.GetDpiForWindow(hwnd)
-            if not dpi:                      # before Windows 10 1607
-                gdi32, LOGPIXELSX = ctypes.windll.gdi32, 88
-                hdc = user32.GetDC(hwnd)
-                try:
-                    dpi = gdi32.GetDeviceCaps(hdc, LOGPIXELSX)
-                finally:
-                    user32.ReleaseDC(hwnd, hdc)
-            # sanity-checked rather than trusted: off Windows this call can
-            # come back from a stand-in module as something that is not a
-            # number at all, and a bad answer here silently resizes the mark
-            dpi = int(dpi)
-            if 48 <= dpi <= 480:
-                return min(4.0, max(1.0, dpi / 96.0))
+            # sanity-checked rather than trusted: a platform that cannot
+            # answer returns None, and a bad answer here would silently
+            # resize the mark
+            dpi = PLATFORM.window_dpi(self.top.winfo_id())
+            if dpi is not None:
+                dpi = int(dpi)
+                if 48 <= dpi <= 480:
+                    return min(4.0, max(1.0, dpi / 96.0))
         except (AttributeError, OSError, TypeError, ValueError, tk.TclError):
-            pass                             # not Windows, or too old to ask
+            pass                             # platform cannot say
         try:
             points = float(self.top.tk.call("tk", "scaling"))
         except (tk.TclError, ValueError):
@@ -1979,7 +1969,7 @@ class Hub:
             self.flash("No saved audio for this item")
             return
         try:
-            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            PLATFORM.play_wav(path)
         except (OSError, RuntimeError) as exc:
             self.flash("Audio playback failed: " + str(exc))
 

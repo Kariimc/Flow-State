@@ -9,7 +9,6 @@ Dictate with the same keys, three ways (defaults):
 Press Esc twice quickly to quit.
 """
 
-import ctypes
 import json
 import math
 import os
@@ -19,16 +18,16 @@ import sys
 import threading
 import time
 import tkinter as tk
-import winsound
 from collections import deque
-from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox
 
-import keyboard
 import numpy as np
 import pyperclip
+
+import flow_platform
+from flow_platform import PLATFORM
 
 from flow_features import (
     PROFILE_PRESETS,
@@ -202,115 +201,24 @@ CORRECTIONS = CorrectionStore(DATA_DIR)
 
 
 def active_window_info() -> dict:
-    """Return stable identity for the foreground window using Windows APIs."""
-    try:
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-    except Exception:
-        return {"hwnd": 0, "process": "", "title": ""}
-    return window_info(int(hwnd or 0))
-
-
-class _GUITHREADINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.DWORD),
-        ("flags", wintypes.DWORD),
-        ("hwndActive", wintypes.HWND),
-        ("hwndFocus", wintypes.HWND),
-        ("hwndCapture", wintypes.HWND),
-        ("hwndMenuOwner", wintypes.HWND),
-        ("hwndMoveSize", wintypes.HWND),
-        ("hwndCaret", wintypes.HWND),
-        ("rcCaret", wintypes.RECT),
-    ]
+    """Return stable identity for the foreground window."""
+    hwnd = PLATFORM.active_window_handle()
+    if not hwnd:
+        return dict(flow_platform.EMPTY_WINDOW)
+    return window_info(hwnd)
 
 
 def _send_message_timeout(hwnd: int, message: int, wparam=0, lparam=0) -> int | None:
-    result = ctypes.c_size_t()
-    try:
-        sender = ctypes.windll.user32.SendMessageTimeoutW
-        sender.argtypes = [
-            wintypes.HWND,
-            wintypes.UINT,
-            wintypes.WPARAM,
-            wintypes.LPARAM,
-            wintypes.UINT,
-            wintypes.UINT,
-            ctypes.POINTER(ctypes.c_size_t),
-        ]
-        sender.restype = wintypes.LPARAM
-        sent = sender(
-            hwnd,
-            message,
-            wparam,
-            lparam,
-            0x0002,
-            100,
-            ctypes.byref(result),
-        )
-    except Exception:
-        return None
-    return int(result.value) if sent else None
+    return PLATFORM.send_message_timeout(hwnd, message, wparam, lparam)
 
-
-def _is_password_edit(control: int) -> bool:
-    try:
-        getter = getattr(
-            ctypes.windll.user32,
-            "GetWindowLongPtrW",
-            ctypes.windll.user32.GetWindowLongW,
-        )
-        if int(getter(control, -16) or 0) & 0x0020:
-            return True
-    except Exception:
-        return True
-    password_char = _send_message_timeout(control, 0x00D2)
-    return password_char is None or bool(password_char)
 
 def _edit_snapshot(window: int, control: int) -> dict | None:
-    try:
-        user32 = ctypes.windll.user32
-        class_name = ctypes.create_unicode_buffer(96)
-        if not control or not user32.GetClassNameW(control, class_name, len(class_name)):
-            return None
-        if "edit" not in class_name.value.casefold() or _is_password_edit(control):
-            return None
-        length = _send_message_timeout(control, 0x000E)
-        if length is None or length < 0 or length > 60000:
-            return None
-        value = ctypes.create_unicode_buffer(length + 1)
-        if _send_message_timeout(
-            control, 0x000D, length + 1, ctypes.addressof(value)
-        ) is None:
-            return None
-        selection = _send_message_timeout(control, 0x00B0)
-        if selection is None:
-            return None
-        return {
-            "window": int(window or 0),
-            "control": int(control or 0),
-            "text": value.value,
-            "selection_start": selection & 0xFFFF,
-            "selection_end": (selection >> 16) & 0xFFFF,
-        }
-    except Exception:
-        return None
+    return PLATFORM.edit_snapshot(window, control)
 
 
 def focused_edit_snapshot() -> dict | None:
-    """Read the foreground standard Edit/RichEdit control without changing it."""
-    try:
-        user32 = ctypes.windll.user32
-        window = int(user32.GetForegroundWindow() or 0)
-        thread_id = int(user32.GetWindowThreadProcessId(window, 0) or 0)
-        info = _GUITHREADINFO()
-        info.cbSize = ctypes.sizeof(info)
-        if not window or not thread_id or not user32.GetGUIThreadInfo(
-            thread_id, ctypes.byref(info)
-        ):
-            return None
-        return _edit_snapshot(window, int(info.hwndFocus or 0))
-    except Exception:
-        return None
+    """Read the focused plain text field without changing it."""
+    return PLATFORM.focused_edit_snapshot()
 
 def watch_inserted_correction(
     inserted: str,
@@ -390,32 +298,7 @@ def active_process_name() -> str:
 
 
 def window_info(hwnd: int) -> dict:
-    info = {"hwnd": int(hwnd or 0), "process": "", "title": ""}
-    if not hwnd:
-        return info
-    try:
-        length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
-        if length:
-            title = ctypes.create_unicode_buffer(length + 1)
-            ctypes.windll.user32.GetWindowTextW(hwnd, title, length + 1)
-            info["title"] = title.value
-        pid = ctypes.c_ulong()
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)
-        if not handle:
-            return info
-        try:
-            size = ctypes.c_ulong(1024)
-            buf = ctypes.create_unicode_buffer(size.value)
-            if ctypes.windll.kernel32.QueryFullProcessImageNameW(
-                handle, 0, buf, ctypes.byref(size)
-            ):
-                info["process"] = os.path.basename(buf.value)
-        finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
-    except Exception:
-        pass
-    return info
+    return PLATFORM.window_info(hwnd)
 
 
 def delivery_target_matches(target: dict, current: dict) -> bool:
@@ -440,36 +323,22 @@ def find_delivery_target(target: dict) -> int:
         return 0
 
     stored = int((target or {}).get("hwnd", 0) or 0)
-    try:
-        if stored and ctypes.windll.user32.IsWindow(stored):
-            current = window_info(stored)
-            if delivery_target_matches(target, current):
-                return stored
-    except Exception:
-        pass
+    if stored and PLATFORM.is_window(stored):
+        current = window_info(stored)
+        if delivery_target_matches(target, current):
+            return stored
 
     matches = []
-    callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    @callback_type
-    def collect(hwnd, _data):
+    for hwnd in PLATFORM.visible_window_handles():
         try:
-            if not ctypes.windll.user32.IsWindowVisible(hwnd):
-                return True
             current = window_info(int(hwnd))
             if not delivery_target_matches(target, current):
-                return True
+                continue
             current_title = current["title"].casefold()
             score = 2 if title and current_title == title else 1
             matches.append((score, int(hwnd)))
         except Exception:
             pass
-        return True
-
-    try:
-        ctypes.windll.user32.EnumWindows(collect, 0)
-    except Exception:
-        return 0
     return max(matches, default=(0, 0))[1]
 
 
@@ -477,11 +346,7 @@ def focus_delivery_target(target: dict) -> bool:
     hwnd = find_delivery_target(target)
     if not hwnd:
         return False
-    try:
-        ctypes.windll.user32.ShowWindow(hwnd, 9)
-        return bool(ctypes.windll.user32.SetForegroundWindow(hwnd))
-    except Exception:
-        return False
+    return PLATFORM.focus_window(hwnd)
 
 
 def retry_queued_delivery(record: dict) -> bool:
@@ -837,7 +702,6 @@ DICT = Dictionary(os.path.join(BASE_DIR, DICTIONARY_FILE))
 
 # ------------------------------------------------- autostart & one instance
 
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "FlowState"
 IPC_PORT = 47821
 
@@ -848,28 +712,11 @@ def autostart_cmd() -> str:
 
 
 def get_autostart() -> bool:
-    import winreg
-
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, APP_NAME)
-        return True
-    except OSError:
-        return False
+    return PLATFORM.get_autostart(APP_NAME)
 
 
 def set_autostart(on: bool) -> None:
-    import winreg
-
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
-                        winreg.KEY_SET_VALUE) as k:
-        if on:
-            winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, autostart_cmd())
-        else:
-            try:
-                winreg.DeleteValue(k, APP_NAME)
-            except OSError:
-                pass
+    PLATFORM.set_autostart(APP_NAME, on, autostart_cmd())
 
 
 def ipc_server() -> bool:
@@ -1042,7 +889,7 @@ def make_icon() -> None:
 
 def _make_cue(path: str, freqs, dur: float = 0.14, vol: float = 0.16) -> None:
     """Write a soft sine chime (gentle fade in/out) - far kinder on the ears
-    than winsound.Beep's harsh square wave."""
+    than a system beep's harsh square wave."""
     import wave as wavemod
 
     sr = 44100
@@ -1125,9 +972,8 @@ def beep(start: bool) -> None:
     if not SOUND_CUES:
         return
     path = CUE_START if start else CUE_STOP
-    flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
     try:
-        winsound.PlaySound(path, flags)  # async: returns immediately
+        PLATFORM.play_cue(path)
     except RuntimeError:
         pass
 
@@ -1135,17 +981,14 @@ def beep(start: bool) -> None:
 # ---------------------------------------------------------------- output
 
 def clipboard_sequence() -> int | None:
-    """Return Windows' clipboard change counter when available."""
-    try:
-        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
-    except Exception:
-        return None
+    """Return the system clipboard change counter when available."""
+    return PLATFORM.clipboard_sequence()
 
 
 def wait_for_modifiers_released() -> None:
     deadline = time.time() + 2.0
     while time.time() < deadline and any(
-        keyboard.is_pressed(k) for k in ("ctrl", "windows", "alt", "shift")
+        PLATFORM.is_pressed(k) for k in ("ctrl", "windows", "alt", "shift")
     ):
         time.sleep(0.03)
 
@@ -1155,7 +998,7 @@ def send_keys(combo: str) -> None:
     with synthetic_keyboard_lock:
         synthetic_keyboard = True
         try:
-            keyboard.send(combo)
+            PLATFORM.send_keys(combo)
         finally:
             synthetic_keyboard = False
 
@@ -1165,7 +1008,7 @@ def write_keys(text: str) -> None:
     with synthetic_keyboard_lock:
         synthetic_keyboard = True
         try:
-            keyboard.write(text, delay=TYPE_DELAY)
+            PLATFORM.write_keys(text, TYPE_DELAY)
         finally:
             synthetic_keyboard = False
 
@@ -2005,18 +1848,18 @@ def on_key_up() -> None:
 def register_hotkeys() -> None:
     parts = [p.strip() for p in HOTKEY.lower().split("+")]
     if len(parts) == 1:
-        keyboard.on_press_key(parts[0], lambda e: on_key_down(), suppress=True)
-        keyboard.on_release_key(parts[0], lambda e: on_key_up(), suppress=True)
+        PLATFORM.on_press_key(parts[0], lambda e: on_key_down(), suppress=True)
+        PLATFORM.on_release_key(parts[0], lambda e: on_key_up(), suppress=True)
     else:
-        keyboard.add_hotkey(HOTKEY, on_key_down)
+        PLATFORM.add_hotkey(HOTKEY, on_key_down)
         for p in dict.fromkeys(parts):
-            keyboard.on_release_key(p, lambda e: on_key_up())
-    keyboard.add_hotkey(CONTINUOUS_HOTKEY, toggle_continuous)
-    keyboard.add_hotkey(PAUSE_HOTKEY, toggle_pause)
-    keyboard.add_hotkey(COMMAND_HOTKEY, toggle_command_mode)
-    keyboard.add_hotkey(UNDO_HOTKEY, undo_last_insertion)
-    keyboard.add_hotkey(REDO_HOTKEY, redo_last_insertion)
-    keyboard.hook(note_keyboard_activity)
+            PLATFORM.on_release_key(p, lambda e: on_key_up())
+    PLATFORM.add_hotkey(CONTINUOUS_HOTKEY, toggle_continuous)
+    PLATFORM.add_hotkey(PAUSE_HOTKEY, toggle_pause)
+    PLATFORM.add_hotkey(COMMAND_HOTKEY, toggle_command_mode)
+    PLATFORM.add_hotkey(UNDO_HOTKEY, undo_last_insertion)
+    PLATFORM.add_hotkey(REDO_HOTKEY, redo_last_insertion)
+    PLATFORM.hook_keyboard(note_keyboard_activity)
 
 
 def note_keyboard_activity(event) -> None:
@@ -2029,7 +1872,7 @@ def note_keyboard_activity(event) -> None:
         and name not in ("ctrl", "windows", "alt", "shift")
         and not any(
             name in {part.strip() for part in combo.casefold().split("+")}
-            and all(keyboard.is_pressed(part.strip()) for part in combo.casefold().split("+"))
+            and all(PLATFORM.is_pressed(part.strip()) for part in combo.casefold().split("+"))
             for combo in (
                 HOTKEY, CONTINUOUS_HOTKEY, PAUSE_HOTKEY, COMMAND_HOTKEY,
                 UNDO_HOTKEY, REDO_HOTKEY,
@@ -2196,16 +2039,7 @@ class Overlay:
         self._build_partial_items()
         # never steal focus from the window being dictated into
         self.root.update_idletasks()
-        try:
-            hwnd = (ctypes.windll.user32.GetParent(self.root.winfo_id())
-                    or self.root.winfo_id())
-            GWL_EXSTYLE = -20
-            style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            ctypes.windll.user32.SetWindowLongW(
-                hwnd, GWL_EXSTYLE, style | 0x08000000 | 0x00000080
-            )  # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
-        except Exception:
-            pass
+        PLATFORM.make_overlay_passive(self.root)
         self._place()
         self.root.after(self.POLL_MS, self._poll)
         self.root.after(30, self._animate)
@@ -2373,14 +2207,9 @@ class Overlay:
     # ---- position, drag & snap
 
     def _work_area(self):
-        class RECT(ctypes.Structure):
-            _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long),
-                        ("r", ctypes.c_long), ("b", ctypes.c_long)]
-
-        rect = RECT()
-        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0,
-                                                      ctypes.byref(rect), 0):
-            return rect.l, rect.t, rect.r, rect.b
+        area = PLATFORM.work_area()
+        if area:
+            return area
         return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
     def _anchors(self):
@@ -2670,7 +2499,7 @@ def initialize_runtime() -> None:
                 ui_events.put("quit")
             last_esc[0] = now
 
-        keyboard.add_hotkey("esc", on_esc)
+        PLATFORM.add_hotkey("esc", on_esc)
         runtime_ready = True
         print("Ready. Hold or tap %s to dictate; %s = continuous; %s = pause. "
               "Esc twice to quit." % (
@@ -2708,10 +2537,7 @@ def main() -> None:
         ipc_send("hub")
         print("Already running; opened the Hub in the existing instance.")
         return
-    try:  # per-monitor DPI awareness: crisp pixels, correct overlay placement
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+    PLATFORM.set_dpi_awareness()
     overlay = Overlay()
     ui_events.put("loading")
     if want_hub:

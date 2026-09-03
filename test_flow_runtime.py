@@ -235,7 +235,7 @@ class DeliveryTests(unittest.TestCase):
             flow.keyboard_generation = 7
             with (
                 mock.patch.object(flow, "active_window_info", return_value=target),
-                mock.patch.object(flow.keyboard, "send") as send,
+                mock.patch.object(flow.PLATFORM, "send_keys") as send,
                 mock.patch.object(flow, "inject") as inject,
                 mock.patch.object(flow, "wait_for_modifiers_released"),
             ):
@@ -249,7 +249,7 @@ class DeliveryTests(unittest.TestCase):
             flow.keyboard_generation = 8
             with (
                 mock.patch.object(flow, "active_window_info", return_value=target),
-                mock.patch.object(flow.keyboard, "send") as send,
+                mock.patch.object(flow.PLATFORM, "send_keys") as send,
             ):
                 self.assertFalse(flow.undo_last_insertion())
                 send.assert_not_called()
@@ -261,7 +261,7 @@ class DeliveryTests(unittest.TestCase):
                     "active_window_info",
                     return_value={"hwnd": 99, "process": "notepad.exe", "title": "Notes"},
                 ),
-                mock.patch.object(flow.keyboard, "send") as send,
+                mock.patch.object(flow.PLATFORM, "send_keys") as send,
             ):
                 self.assertFalse(flow.undo_last_insertion())
                 send.assert_not_called()
@@ -340,14 +340,14 @@ class DeliveryTests(unittest.TestCase):
             flow.keyboard_generation = 0
             flow.note_keyboard_activity(SimpleNamespace(event_type="down", name="ctrl"))
             self.assertEqual(flow.keyboard_generation, 0)
-            with mock.patch.object(flow.keyboard, "is_pressed", return_value=True):
+            with mock.patch.object(flow.PLATFORM, "is_pressed", return_value=True):
                 flow.note_keyboard_activity(SimpleNamespace(event_type="down", name="z"))
             self.assertEqual(flow.keyboard_generation, 0)
             flow.synthetic_keyboard = True
             flow.note_keyboard_activity(SimpleNamespace(event_type="down", name="x"))
             self.assertEqual(flow.keyboard_generation, 0)
             flow.synthetic_keyboard = False
-            with mock.patch.object(flow.keyboard, "is_pressed", return_value=False):
+            with mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False):
                 flow.note_keyboard_activity(SimpleNamespace(event_type="down", name="x"))
             self.assertEqual(flow.keyboard_generation, 1)
         finally:
@@ -355,9 +355,9 @@ class DeliveryTests(unittest.TestCase):
 
     def test_register_hotkeys_installs_typing_collision_hook(self):
         with (
-            mock.patch.object(flow.keyboard, "add_hotkey") as add_hotkey,
-            mock.patch.object(flow.keyboard, "on_release_key"),
-            mock.patch.object(flow.keyboard, "hook") as hook,
+            mock.patch.object(flow.PLATFORM, "add_hotkey") as add_hotkey,
+            mock.patch.object(flow.PLATFORM, "on_release_key"),
+            mock.patch.object(flow.PLATFORM, "hook_keyboard") as hook,
         ):
             flow.register_hotkeys()
         hook.assert_called_once_with(flow.note_keyboard_activity)
@@ -419,7 +419,7 @@ class DeliveryTests(unittest.TestCase):
     def test_active_window_identity_always_returns_structured_target(self):
         target = {"hwnd": 42, "process": "notepad.exe", "title": "Notes"}
         with (
-            mock.patch.object(flow.ctypes.windll.user32, "GetForegroundWindow", return_value=42),
+            mock.patch.object(flow.PLATFORM, "active_window_handle", return_value=42),
             mock.patch.object(flow, "window_info", return_value=target),
         ):
             self.assertEqual(flow.active_window_info(), target)
@@ -927,8 +927,8 @@ class DeliveryTests(unittest.TestCase):
     def test_clipboard_shield_does_not_overwrite_newer_clipboard_data(self):
         """BITE-PROOF: removing the sequence check restores stale clipboard data."""
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "send"),
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy") as copy,
             mock.patch.object(flow, "clipboard_sequence", side_effect=[20, 21]),
@@ -941,8 +941,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_clipboard_shield_restores_unchanged_clipboard(self):
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "send"),
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy") as copy,
             mock.patch.object(flow, "clipboard_sequence", side_effect=[20, 20]),
@@ -994,20 +994,20 @@ class DeliveryTests(unittest.TestCase):
 
     def test_clipboard_failure_falls_back_to_typing(self):
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "write") as write,
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "write_keys") as write,
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy", side_effect=OSError("locked")),
         ):
             flow.inject("dictated", trailing_space=False)
 
-        write.assert_called_once_with("dictated", delay=flow.TYPE_DELAY)
+        write.assert_called_once_with("dictated", flow.TYPE_DELAY)
 
     def test_paste_returns_before_clipboard_restore_delay(self):
         worker = mock.Mock()
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "send"),
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy"),
             mock.patch.object(flow, "clipboard_sequence", return_value=20),
@@ -1033,8 +1033,8 @@ class DeliveryTests(unittest.TestCase):
                 pass
 
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "send"),
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(
                 flow.pyperclip, "paste", side_effect=["before", "dictated one"]
             ) as paste,
@@ -1070,8 +1070,8 @@ class DeliveryTests(unittest.TestCase):
                 pass
 
         with (
-            mock.patch.object(flow.keyboard, "is_pressed", return_value=False),
-            mock.patch.object(flow.keyboard, "send"),
+            mock.patch.object(flow.PLATFORM, "is_pressed", return_value=False),
+            mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(
                 flow.pyperclip, "paste", side_effect=["before", "external"]
             ) as paste,
@@ -1656,7 +1656,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
                 ),
                 mock.patch.object(flow, "start_tray"),
                 mock.patch.object(flow, "register_hotkeys"),
-                mock.patch.object(flow.keyboard, "add_hotkey"),
+                mock.patch.object(flow.PLATFORM, "add_hotkey"),
                 mock.patch.object(flow.os.path, "exists", return_value=False),
                 mock.patch.object(flow.sys, "argv", ["flow.py"]),
             ):
@@ -1697,7 +1697,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
                 mock.patch.object(flow, "load_engine", return_value=engine),
                 mock.patch.object(flow, "start_tray"),
                 mock.patch.object(flow, "register_hotkeys"),
-                mock.patch.object(flow.keyboard, "add_hotkey"),
+                mock.patch.object(flow.PLATFORM, "add_hotkey"),
                 mock.patch.object(flow.os.path, "exists", return_value=False),
             ):
                 flow.initialize_runtime()
@@ -1920,7 +1920,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
             mock.patch("flow_hub.messagebox.askyesno", return_value=True),
             mock.patch("flow_hub.os.path.exists", return_value=True),
             mock.patch(
-                "flow_hub.winsound.PlaySound", side_effect=RuntimeError("audio busy")
+                "flow_hub.PLATFORM.play_wav", side_effect=RuntimeError("audio busy")
             ),
         ):
             hub.clear_history()
@@ -2014,7 +2014,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
         with (
             mock.patch("flow_hub.messagebox.askyesno", return_value=True),
             mock.patch("flow_hub.os.path.exists", return_value=True),
-            mock.patch("flow_hub.winsound.PlaySound") as play,
+            mock.patch("flow_hub.PLATFORM.play_wav") as play,
             mock.patch("flow_hub.filedialog.askopenfilename", return_value="chosen.wav"),
             mock.patch("flow_hub.threading.Thread", ImmediateThread),
         ):
@@ -2027,9 +2027,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
 
         history.clear.assert_called_once_with()
         history.delete.assert_called_once_with("history")
-        play.assert_called_once_with(
-            "saved.wav", flow_hub.winsound.SND_FILENAME | flow_hub.winsound.SND_ASYNC
-        )
+        play.assert_called_once_with("saved.wav")
         self.assertEqual(
             hub.app.transcribe_wav_path.call_args_list,
             [mock.call("saved.wav", "retry"), mock.call("chosen.wav")],

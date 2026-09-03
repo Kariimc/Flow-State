@@ -69,8 +69,8 @@ def delivery_return_latency(rounds=500):
 
     original = (
         flow.INJECTION,
-        flow.keyboard.is_pressed,
-        flow.keyboard.send,
+        flow.PLATFORM.is_pressed,
+        flow.PLATFORM.send_keys,
         flow.pyperclip.paste,
         flow.pyperclip.copy,
         flow.clipboard_sequence,
@@ -81,8 +81,8 @@ def delivery_return_latency(rounds=500):
     )
     try:
         flow.INJECTION = "paste"
-        flow.keyboard.is_pressed = lambda _key: False
-        flow.keyboard.send = lambda _combo: None
+        flow.PLATFORM.is_pressed = lambda _key: False
+        flow.PLATFORM.send_keys = lambda _combo: None
         flow.pyperclip.paste = lambda: "original clipboard"
         flow.pyperclip.copy = copy
         flow.clipboard_sequence = lambda: sequence[0]
@@ -98,8 +98,8 @@ def delivery_return_latency(rounds=500):
     finally:
         (
             flow.INJECTION,
-            flow.keyboard.is_pressed,
-            flow.keyboard.send,
+            flow.PLATFORM.is_pressed,
+            flow.PLATFORM.send_keys,
             flow.pyperclip.paste,
             flow.pyperclip.copy,
             flow.clipboard_sequence,

@@ -16,6 +16,7 @@ def main():
     import flow_pill
     import flow_features
     import flow_hub
+    import flow_platform
 
     checks = []
 
@@ -23,6 +24,9 @@ def main():
         checks.append((name, bool(ok), detail))
 
     check("frozen", getattr(sys, "frozen", False), sys.executable)
+    check("platform layer resolved to Windows",
+          isinstance(flow_platform.PLATFORM, flow_platform.WindowsPlatform),
+          type(flow_platform.PLATFORM).__name__)
     check("program folder and user folder are separate",
           flow.APP_DIR != flow.BASE_DIR_,
           "%s vs %s" % (flow.APP_DIR, flow.BASE_DIR_))

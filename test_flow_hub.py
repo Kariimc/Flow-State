@@ -532,23 +532,25 @@ class HubControlTests(unittest.TestCase):
                     )
 
     def test_native_standard_edit_snapshot_and_password_exclusion(self):
-        user32 = flow.ctypes.windll.user32
+        ctypes = flow.PLATFORM.ctypes
+        wintypes = flow.PLATFORM.wintypes
+        user32 = ctypes.windll.user32
         create = user32.CreateWindowExW
         create.argtypes = [
-            flow.wintypes.DWORD,
-            flow.wintypes.LPCWSTR,
-            flow.wintypes.LPCWSTR,
-            flow.wintypes.DWORD,
-            flow.ctypes.c_int,
-            flow.ctypes.c_int,
-            flow.ctypes.c_int,
-            flow.ctypes.c_int,
-            flow.wintypes.HWND,
-            flow.wintypes.HMENU,
-            flow.wintypes.HINSTANCE,
-            flow.wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            wintypes.LPVOID,
         ]
-        create.restype = flow.wintypes.HWND
+        create.restype = wintypes.HWND
         self.hub.top.deiconify()
         self.hub.top.lift()
         self.hub.top.update()

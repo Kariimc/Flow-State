@@ -2,10 +2,11 @@
 
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
 Hold or tap a hotkey, speak, and the text is inserted into the captured target
-window. No audio leaves the machine. The app uses four production modules:
+window. No audio leaves the machine. The app uses five production modules:
 `flow.py` for capture/delivery, `flow_features.py` for durable data and text
-features, `flow_pill.py` for the floating pill's art and waveform styles, and
-`flow_hub.py` for the standard-library Tk UI.
+features, `flow_pill.py` for the floating pill's art and waveform styles,
+`flow_hub.py` for the standard-library Tk UI, and `flow_platform.py` for every
+call only one operating system can answer.
 
 Status: shipped on `main`. The floating pill is the shipped brand art rebuilt
 at bar size instead of a drawn stand-in, six waveform styles ship behind a new
@@ -13,9 +14,9 @@ Appearance setting, the badge carries a holofoil F and an obsidian crystal with
 a red ring while the microphone is open, the Hub is retuned with a redrawn icon
 family, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
-`waveform.png`. 196 tests pass, including 27 native Tk Hub tests, 30
-`test_flow_pill.py` tests and 4 installer tests; all seventeen Python, test,
-benchmark, tool and packaging files compile.
+`waveform.png`. 221 tests pass, including 27 native Tk Hub tests, 30
+`test_flow_pill.py` tests, 25 platform-layer tests and 4 installer tests; all
+nineteen Python, test, benchmark, tool and packaging files compile.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
@@ -391,8 +392,9 @@ before. Three-slicing plus a flattened panel solves both (see **The pill**).
 ## 7. Testing approach
 
 The formal suite is `test_flow_features.py`, `test_flow_hub.py`,
-`test_flow_runtime.py`, `test_flow_pill.py`, `test_shot.py`,
-`test_workbench.py` and `test_installer.py`. Run all 196 tests in one process
+`test_flow_runtime.py`, `test_flow_pill.py`, `test_flow_platform.py`,
+`test_shot.py`, `test_workbench.py` and `test_installer.py`. Run all 221 tests
+in one process
 from the repository root:
 
 ```powershell
@@ -441,9 +443,12 @@ Committed:
 - `flow_pill.py` — the floating pill's brand art and its six waveform styles,
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
+- `flow_platform.py` — the platform layer: every call only one operating system
+  can answer, behind one interface, so a second OS is a subclass and not an
+  edit spread over thirty call sites.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py`, `test_shot.py`, `test_workbench.py`,
-  `test_installer.py` — 196 tests.
+  `test_flow_pill.py`, `test_flow_platform.py`, `test_shot.py`,
+  `test_workbench.py`, `test_installer.py` — 221 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `tools/workbench/` — the layout workbench: a control panel that opens beside
   the real `flow_hub.Hub`, rebuilt as you move a slider, with **Apply to

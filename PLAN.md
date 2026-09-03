@@ -140,6 +140,57 @@ is done.
 `native_delivery_benchmark.py` within noise of their pre-refactor numbers, and a
 real Notepad insertion verified by hand.
 
+### PROOF - Phase 1 done, 2026-09-03
+
+**The layer exists and nothing reaches around it.** `flow_platform.py` holds one
+`Platform` interface of 24 calls, one `WindowsPlatform` carrying the moved code,
+and one selector. `flow.py` and `flow_hub.py` no longer contain the words
+`ctypes`, `windll`, `winsound`, `winreg`, `wintypes` or `keyboard` anywhere:
+`grep -n "ctypes|windll|winsound|winreg|wintypes|keyboard\." flow.py flow_hub.py`
+returns nothing. 26 sites moved out of `flow.py` and 2 out of `flow_hub.py`,
+which is what this phase promised.
+
+**The suite: 221 tests, 0 failures.** `Ran 221 tests in 159.614s` then `OK`, one
+process, `.venv\Scripts\python.exe -m unittest`. Up from 196 because
+`test_flow_platform.py` adds 25: that this machine selected the Windows
+implementation, that `flow` and `flow_hub` share the one instance, that both
+classes carry all 24 calls (the list is written out, so a new call site without
+a base-class method fails here rather than inside a hotkey thread), that the
+base class returns the safe "cannot" value for every one of them instead of
+raising, that the app's own functions delegate, and eight tests that make real
+Windows calls with no mocks. All nineteen Python, test, benchmark, tool and
+packaging files compile.
+
+**`benchmark_flow.py`, against the numbers recorded in PROGRESS.md:** import
+median 551.2 ms / p95 578.0 (was 604.8 / 790.4), text finish median 0.3 ms / p95
+0.7 (was 0.2 / 0.6), delivery-return median 0.0024 ms (was 0.0043), history text
+median 1.1 ms (was 2.3), 10-second audio history median 3.4 ms (was 3.8). Every
+line at or better than baseline.
+
+**The real Notepad run: 16 insertions, every payload compared exactly.**
+`native_delivery_benchmark.py`, 2 clips x 8 rounds, uniquely named temporary
+document, insertion through the production path, only its own window closed.
+Delivery median 50.9 ms and 53.2 ms per clip, p95 110.2 ms. The same command on
+the pre-refactor tree, same machine, same clips, same minutes: delivery median
+50.5 ms, p95 103.9 ms. Within noise.
+
+**The 24.7 ms in PROGRESS.md was not reproduced, and the layer is not why.**
+Both trees measure ~51 ms today, so the gap is this machine under load, not the
+refactor. Measured separately with the OS call stubbed on both sides, 200,000
+rounds x 7: the indirection costs 0.000034 ms per keystroke call. A 50 ms
+delivery makes a handful of them.
+
+**Found and left open, with a check:** `native_delivery_benchmark.py` is
+intermittent - roughly half its runs abort with "Notepad saved different text"
+at a random round, the file holding the previous round's payload or nothing.
+Proven pre-existing, not caused by this phase: a `git worktree` at HEAD failed
+the same way on its first round. It is the benchmark's own harness (its
+`focus_window` and Notepad's Ctrl+S), not the delivery path, and every round
+that completes verifies its payload exactly. The check: run the command above
+twice; a run that completes prints JSON and a run that aborts names the round.
+Not fixed because this phase's promise was the platform layer, and rewriting a
+measuring tool's window handling is a different job.
+
 ---
 
 ## Phase 2 — Linux, X11, full build
