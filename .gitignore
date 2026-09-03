@@ -28,3 +28,7 @@ models/*
 # Scratch / test artifacts
 _*
 *.log
+
+# packaging output (hundreds of MB, rebuilt by packaging/flow-state.spec)
+build/
+packaging/__pycache__/

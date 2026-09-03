@@ -75,6 +75,26 @@ SAVE_AUDIO = True       # retain WAV audio beside searchable history
 HISTORY_DAYS = 30       # 0 = keep forever
 THEME = "dark"          # light or dark Hub theme (also picks the pill art)
 WAVE_STYLE = "curves"   # pill waveform: see flow_pill.STYLE_KEYS
+PILL_SIZE = "medium"    # floating pill size: see PILL_SIZES
+# Named sizes rather than free numbers. The waveform's clearance from the F
+# badge is a fraction of the bar's height (`flow_pill.WAVE_PAD`), so a size
+# picked at random can leave the trace drawing over the badge; these three are
+# the ones the pill is drawn and tested at.
+#
+# There used to be a fourth, "small" at 125 by 18. It is gone on Kariim's word
+# of 2026-09-03: "use my value and stop me shrinking the pill below my size."
+# At that height his own 0.05 clearance rounds to under a pixel and the trace
+# draws over the badge, so the pill floors at his size rather than the pad
+# being held above his value. PILL_FLOOR is that floor. It is enforced in
+# `Overlay._set_size`, which is the only door a hand-edited settings.json or a
+# later caller can come through, as well as by this dict being the whole of
+# what the Hub's Appearance size control offers.
+PILL_SIZES = {
+    "medium": (150, 23),
+    "large": (175, 27),
+    "extra large": (200, 31),
+}
+PILL_FLOOR = (150, 23)  # his own pill; nothing may set the bar smaller
 IDLE_REST = "minimize"  # after IDLE_FADE: "minimize" to the F, or "fade" away
 REST_SCALE = 1          # resting badge height, as a fraction of the bar's
 OPEN_HUB = False        # show the Hub after startup
@@ -82,7 +102,32 @@ CORRECTION_MODE = "always_review"  # always_review, after_2_matches, or manual_o
 # ----------------------------------------------------------
 
 # settings.json (edited from the Hub's Options tab) overrides the defaults
-BASE_DIR_ = os.path.dirname(os.path.abspath(__file__))
+def _app_dirs():
+    """Where the code lives, and where this user's own files live.
+
+    Run from the source folder these are the same folder, exactly as Flow
+    State has always behaved - settings, history and models sit beside the
+    code and nothing moves.
+
+    Installed, they cannot be the same. The program is read-only under
+    Program Files, so settings, history, recordings and the downloaded speech
+    models belong to the user instead, under their own AppData."""
+    if getattr(sys, "frozen", False):
+        # `_MEIPASS` is where the packager actually puts the shipped files.
+        # Not the folder holding the .exe: that holds the .exe and an
+        # `_internal` folder, and the art is inside `_internal`.
+        code = getattr(sys, "_MEIPASS", None) or os.path.dirname(
+            os.path.abspath(sys.executable))
+        mine = os.path.join(
+            os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+            "Flow State")
+        os.makedirs(mine, exist_ok=True)
+        return code, mine
+    here = os.path.dirname(os.path.abspath(__file__))
+    return here, here
+
+
+APP_DIR, BASE_DIR_ = _app_dirs()
 SETTINGS_FILE = os.path.join(BASE_DIR_, "settings.json")
 TWEAKABLE = [
     "HOTKEY", "CONTINUOUS_HOTKEY", "PAUSE_HOTKEY", "COMMAND_HOTKEY", "UNDO_HOTKEY",
@@ -90,7 +135,30 @@ TWEAKABLE = [
     "VERBATIM", "AUTO_STOP", "MAX_RECORD", "IDLE_FADE", "POLISH", "PROFILE",
     "APP_PROFILES", "MICROPHONE", "SOUND_CUES", "SAVE_AUDIO", "HISTORY_DAYS",
     "THEME", "OPEN_HUB", "CORRECTION_MODE", "WAVE_STYLE", "IDLE_REST",
+    "PILL_SIZE",
 ]
+
+
+def _seed_user_files():
+    """Put the starter word lists in the user's folder on a fresh install.
+
+    `dictionary.txt` and `vocabulary.txt` ship with the program but the user
+    edits them, so an installed copy cannot read them from Program Files.
+    Copied once, never overwritten - an existing list is the user's."""
+    if APP_DIR == BASE_DIR_:
+        return                        # running from source: same folder
+    import shutil
+    for name in ("dictionary.txt", "vocabulary.txt"):
+        target = os.path.join(BASE_DIR_, name)
+        source = os.path.join(APP_DIR, name)
+        if not os.path.exists(target) and os.path.exists(source):
+            try:
+                shutil.copyfile(source, target)
+            except OSError:
+                pass                  # a missing starter list is not fatal
+
+
+_seed_user_files()
 
 
 def load_settings() -> None:
@@ -123,7 +191,7 @@ SAMPLE_RATE = 16000
 BLOCK = 1600  # 0.1 s of audio per callback
 VAD_MAX_SPEECH = 3.5  # measured cap keeps final stop-to-text p95 under 450 ms
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = BASE_DIR_          # the user's own files; see `_app_dirs`
 MOONSHINE_DIR = os.path.join(BASE_DIR, "models", "sherpa-onnx-moonshine-base-en-int8")
 VAD_MODEL = os.path.join(BASE_DIR, "models", "silero_vad.onnx")
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -849,7 +917,7 @@ TRAY_ICON_FILE = os.path.join(BASE_DIR, "models", "flow-tray.ico")
 
 # Shipped brand art (committed). The .ico files above are built from these at
 # startup; make_icon() below is the drawn fallback when the art is absent.
-ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+ASSETS_DIR = os.path.join(APP_DIR, "assets")   # shipped art, never written
 ICON_SOURCE = os.path.join(ASSETS_DIR, "flow-icon.png")
 TRAY_SOURCE = os.path.join(ASSETS_DIR, "flow-tray.png")
 
@@ -2074,6 +2142,9 @@ class Overlay:
         self.hub = None
         self.theme = flow_pill.theme_name(THEME)
         self.wave_style = WAVE_STYLE
+        # Per instance, not the class attribute, so the size is a setting the
+        # Hub can change instead of an edit to this file.
+        self.W, self.H = PILL_SIZES.get(PILL_SIZE, PILL_SIZES["medium"])
         self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.withdraw()
         self.root.overrideredirect(True)
@@ -2243,7 +2314,16 @@ class Overlay:
 
         Everything on the canvas is positioned from the panel, so a size
         change is a full rebuild rather than a rescale - which is also how
-        the art gets re-sliced at the new proportions."""
+        the art gets re-sliced at the new proportions.
+
+        The bar never goes below `PILL_FLOOR`, Kariim's own 150 by 23. Below
+        it the waveform's clearance from the badge rounds to under a pixel
+        and the trace draws over the F. The rest state is exempt because it
+        is not a small bar - it is the badge on its own, with no waveform to
+        collide with anything."""
+        if not self.resting:
+            width = max(int(width), PILL_FLOOR[0])
+            height = max(int(height), PILL_FLOOR[1])
         self.cur_w, self.cur_h = int(width), int(height)
         self.panel, self.badge = flow_pill.pill_layout(self.cur_w, self.cur_h)
         self.canvas.delete("all")
@@ -2274,11 +2354,15 @@ class Overlay:
         self._set_size(self.W, self.H)
         self._place()
 
-    def _restyle(self, wave_style=None, theme=None):
+    def _restyle(self, wave_style=None, theme=None, size=None):
         """Apply a Hub change without restarting the app."""
         theme = None if theme is None else flow_pill.theme_name(theme)
         if wave_style is not None:
             self.wave_style = wave_style
+        if size is not None and size in PILL_SIZES:
+            self.W, self.H = PILL_SIZES[size]
+            self.rest_w, self.rest_h = flow_pill.rest_size(
+                self.H * REST_SCALE, self.theme, ASSETS_DIR)
         if theme is not None and theme != self.theme:
             self.theme = theme
             self.rest_w, self.rest_h = flow_pill.rest_size(
@@ -2504,7 +2588,8 @@ class Overlay:
                         # Saving Appearance restyles the live pill in place;
                         # nothing here needs the app restarted.
                         self._restyle(wave_style=text.get("wave_style"),
-                                      theme=text.get("theme"))
+                                      theme=text.get("theme"),
+                                      size=text.get("pill_size"))
                     continue
                 if state == "quit":
                     if TRAY:

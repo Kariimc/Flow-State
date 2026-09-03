@@ -13,8 +13,9 @@ Appearance setting, the badge carries a holofoil F and an obsidian crystal with
 a red ring while the microphone is open, the Hub is retuned with a redrawn icon
 family, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
-`waveform.png`. 155 tests pass, including 23 native Tk Hub tests and 24 new
-`test_flow_pill.py` tests; all nine Python/test/benchmark files compile.
+`waveform.png`. 196 tests pass, including 27 native Tk Hub tests, 30
+`test_flow_pill.py` tests and 4 installer tests; all seventeen Python, test,
+benchmark, tool and packaging files compile.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
@@ -23,9 +24,11 @@ transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
 elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
 there. Merged on Kariim's explicit approval ahead of that run.
 
-Accuracy-lab artifacts are now committed on this branch: `accuracy-native-smoke.png`,
-`flow-state-accuracy-lab-preview.html`, `ui_accuracy_smoke_temp.py`, plus added
-`test_flow_hub.py` coverage and PROGRESS/README notes.
+The accuracy-lab scratch artifacts that were committed here on 2026-07-18
+(`accuracy-native-smoke.png`, `flow-state-accuracy-lab-preview.html`,
+`ui_accuracy_smoke_temp.py`) were removed on 2026-08-23, along with the stale
+`flowstateworkbench.html` export. Nothing imported or opened any of them; the
+`test_flow_hub.py` coverage and the PROGRESS/README notes from that round stay.
 
 ## The laptop caught up — 2026-08-22
 
@@ -35,17 +38,23 @@ settings survived it: THEME dark, IDLE_FADE 20, pill 150 by 23, REST_SCALE 1.
 Two calls made by hand during the merge:
 - CLAUDE.md stays deleted. His fresh-world reset on 22 Aug is newer than the
   29 July edit the remote still carries.
-- `WAVE_PAD` is held at 0.07, not his 0.05, and the comment in `flow_pill.py`
-  says why: at the smallest pill (125 by 18) his value leaves under a pixel
-  between the trace and the badge, so the trace draws over it and
-  `test_flow_pill` catches it. At his own 150 by 23 it is fine. WAITING ON HIS
-  WORD — do not change it either way without asking him.
+- `WAVE_PAD` was held at 0.07, not his 0.05, because at a 125 by 18 pill his
+  value leaves under a pixel between the trace and the badge. SETTLED by him
+  on 2026-09-03: "use my value and stop me shrinking the pill below my size."
+  It is 0.05 now and the 125 by 18 size is gone. `flow.PILL_FLOOR` is his own
+  150 by 23, enforced in `Overlay._set_size` and in the Hub's Appearance size
+  control, and `test_flow_pill.PillFloorTests` asserts it. A minimum pixel gap
+  was offered as the deeper fix and he has not asked for it; do not add one.
 
 Test state at that merge: 181 run, 2 fail, both of them the Hub sidebar tests
 that already failed on the remote beforehand. Not caused by the merge and not
-fixed by it.
+fixed by it. Corrected on 2026-08-22: the suite is green at 185.
 
-Local main is now ahead of the remote and has NOT been pushed.
+CORRECTED 2026-09-03. This section used to end "Local main is now ahead of the
+remote and has NOT been pushed." That was stale and was repeated to Kariim
+before anyone checked it. `git rev-list --left-right --count origin/main...main`
+returns `0 0` and `git branch -a --no-merged main` returns nothing: every
+branch is merged and the remote is in sync.
 
 ---
 
@@ -161,6 +170,7 @@ VAD-auto-stop can't both transcribe the same recording.
 | Focus/typing guards and delivery | `protect_delivery`, `deliver_text` |
 | Clipboard Shield, scoped undo/redo | `inject`, `undo_last_insertion`, `redo_last_insertion` |
 | Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
+| Floating pill size (four named sizes) | `flow.PILL_SIZES`, `PILL_SIZE` |
 | Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
 | Sidebar icon family | `flow_hub.Hub._nav_icon` |
@@ -380,8 +390,10 @@ before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
 ## 7. Testing approach
 
-The formal suite is `test_flow_features.py`, `test_flow_hub.py`, and
-`test_flow_runtime.py`. Run all 120 tests in one process from the repository root:
+The formal suite is `test_flow_features.py`, `test_flow_hub.py`,
+`test_flow_runtime.py`, `test_flow_pill.py`, `test_shot.py`,
+`test_workbench.py` and `test_installer.py`. Run all 196 tests in one process
+from the repository root:
 
 ```powershell
 .venv\Scripts\python.exe -m unittest -v
@@ -413,10 +425,11 @@ blocked until History contains 12 corrected entries with saved audio.
 
 Future ideas require a new decision rather than silent implementation:
 
-1. **Local LLM deep clean** on hardware that can carry the added delay.
-2. **True word-level streaming preview**, beyond current utterance delivery.
-3. **Packaging** with an installer so Python setup is not required.
-4. **Same-machine competitor testing**, only if Kariim chooses desktop installs.
+1. **Same-machine competitor testing**, only if Kariim chooses desktop installs.
+
+Packaging is no longer on this list: the installer is built and tested, see
+§9. Local LLM cleanup and word-level streaming are now Phases 6-8 of the
+approved plan in `PLAN.md`, which supersedes this section for what comes next.
 
 ---
 
@@ -429,14 +442,47 @@ Committed:
   shared by the overlay and the Hub's Appearance preview.
 - `flow_hub.py` — the full Hub UI.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
-  `test_flow_pill.py` — 155 tests.
+  `test_flow_pill.py`, `test_shot.py`, `test_workbench.py`,
+  `test_installer.py` — 196 tests.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
-- `tools/workbench/` — the layout workbench: a self-contained page that ports
-  `flow_pill.py`'s geometry and all six styles to canvas so the pill and the
-  Hub can be tuned against the real renderer, plus `sync_baseline.py`, which
-  regenerates its baseline from the source and stamps it. Run the sync after
-  applying a round of changes; every export repeats the stamp it came from, so
-  a stale page is obvious instead of silently re-reporting applied values.
+- `tools/workbench/` — the layout workbench: a control panel that opens beside
+  the real `flow_hub.Hub`, rebuilt as you move a slider, with **Apply to
+  source** writing the values back into `flow.py`, `flow_hub.py` and
+  `flow_pill.py`. See `tools/workbench/README.md`.
+  STRUCK 2026-09-03. This entry used to describe a `sync_baseline.py` that
+  stamps the workbench's baseline, listed as shipped since 2026-07-29. It has
+  never existed in the repository. It is struck rather than built, because the
+  problem it was drawn up for belonged to the workbench before this one: an
+  HTML page you exported values out of, where an export could be older than
+  the source and had no way to say so. That page (`flowstateworkbench.html`)
+  was deleted on 2026-08-23. This workbench has no export. It reads its values
+  off the live modules that drew the window and writes them straight back into
+  `flow.py`, `flow_hub.py` and `flow_pill.py`; the only thing it puts on the
+  clipboard is a list you can read. There is nothing that can go stale, so
+  there is nothing to stamp.
+- `tools/shot.py` — photographs the real Hub, the real Overlay and the badge
+  in one command, so checking a visual is cheap. See its module docstring.
+- `packaging/` — the installer. `install.py` is both the installer and its own
+  uninstaller; `selftest.py` is `Flow State Check.exe`, a console program that
+  proves a frozen bundle imports and can write without opening a window or
+  taking the single-instance port. Two steps, in this order, from the repo
+  root in PowerShell (no administrator rights needed):
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath build/dist `
+    --workpath build/work packaging/flow-state.spec
+  .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath build/setup `
+    --workpath build/work-setup packaging/installer.spec
+  ```
+
+  The second step zips the first step's folder and carries it inside a single
+  `build/setup/Flow State Setup.exe`. It installs per user into
+  `%LOCALAPPDATA%\Programs\Flow State`, appears in Apps & features, and never
+  overwrites a `Flow State.lnk` that points somewhere else — the copy Kariim
+  runs from this project folder, with his history beside it, is exactly that.
+  `test_installer.py` proves that against a pretend home folder. The 275 MB of
+  speech models are deliberately not bundled; the app downloads them on first
+  run. `build/` is not committed.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.
 - `setup.ps1` — creates the venv and downloads models.

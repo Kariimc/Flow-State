@@ -125,6 +125,9 @@ class EmbeddedPillTests(unittest.TestCase):
 
     def pill(self):
         overlay = workbench.flow.Overlay(master=self.root)
+        # Parked far off any monitor. A real pill on a real desktop is a real
+        # window over Kariim's work, every time these tests run.
+        overlay.root.geometry("+-4000+-4000")
         self.addCleanup(overlay.root.destroy)
         return overlay
 

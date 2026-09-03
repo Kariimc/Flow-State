@@ -24,10 +24,10 @@ class BadgeShotTests(unittest.TestCase):
                        "--theme", "light"])
             self.assertTrue(os.path.exists(out))
             from PIL import Image
-            sheet = Image.open(out)
-            # both badges plus the gaps between and around them
-            self.assertGreaterEqual(sheet.width, 34 + 96)
-            self.assertGreaterEqual(sheet.height, 96)
+            with Image.open(out) as sheet:
+                # both badges plus the gaps between and around them
+                self.assertGreaterEqual(sheet.width, 34 + 96)
+                self.assertGreaterEqual(sheet.height, 96)
 
     def test_both_themes_are_wider_than_one(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -37,7 +37,8 @@ class BadgeShotTests(unittest.TestCase):
                 out = os.path.join(folder, "%s.png" % theme)
                 shot.main(["--out", out, "badge", "--sizes", "34",
                            "--theme", theme])
-                widths[theme] = Image.open(out).width
+                with Image.open(out) as sheet:
+                    widths[theme] = sheet.width
             self.assertGreater(widths["both"], widths["light"])
 
 

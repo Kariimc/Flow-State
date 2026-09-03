@@ -527,7 +527,7 @@ class DeliveryTests(unittest.TestCase):
         overlay._show_partial = mock.Mock()
         overlay._show = mock.Mock()
         overlay._hide_partial = mock.Mock()
-        payload = {"wave_style": "bars", "theme": "dark"}
+        payload = {"wave_style": "bars", "theme": "dark", "pill_size": "large"}
 
         with mock.patch.object(
             flow, "ui_events", queue.Queue()
@@ -535,7 +535,8 @@ class DeliveryTests(unittest.TestCase):
             events.put(("appearance", payload))
             overlay._poll()
 
-        overlay._restyle.assert_called_once_with(wave_style="bars", theme="dark")
+        overlay._restyle.assert_called_once_with(
+            wave_style="bars", theme="dark", size="large")
 
     def test_restyle_rebuilds_the_pill_at_whatever_size_it_is_wearing(self):
         overlay = flow.Overlay.__new__(flow.Overlay)
@@ -556,6 +557,32 @@ class DeliveryTests(unittest.TestCase):
         overlay._set_size.reset_mock()
         overlay._restyle(wave_style="bars")
         overlay._set_size.assert_called_once_with(30, 14)
+
+    def test_a_saved_size_resizes_the_pill_without_a_restart(self):
+        """The pill's size was a number in the source, so changing it meant
+        editing the file. It is a setting now, and this proves the setting
+        reaches the pill on screen rather than only the settings file."""
+        overlay = flow.Overlay.__new__(flow.Overlay)
+        overlay.canvas = mock.Mock()
+        overlay.theme = "dark"
+        overlay.wave_style = "curves"
+        overlay.state = None
+        overlay.resting = False
+        overlay.W, overlay.H = flow.PILL_SIZES["medium"]
+        overlay.rest_w, overlay.rest_h = 30, 14
+        overlay._set_size = mock.Mock()
+
+        overlay._restyle(size="extra large")
+
+        self.assertEqual((overlay.W, overlay.H),
+                         flow.PILL_SIZES["extra large"])
+        overlay._set_size.assert_called_once_with(*flow.PILL_SIZES["extra large"])
+
+        # a name nobody drew leaves the pill exactly as it was
+        overlay._set_size.reset_mock()
+        overlay._restyle(size="enormous")
+        self.assertEqual((overlay.W, overlay.H),
+                         flow.PILL_SIZES["extra large"])
 
     def test_idle_rest_minimizes_to_the_badge_instead_of_fading(self):
         overlay = flow.Overlay.__new__(flow.Overlay)

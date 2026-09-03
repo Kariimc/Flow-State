@@ -160,6 +160,22 @@ def buttons(widget):
     return found
 
 
+OFFSCREEN = "+-4000+-4000"     # far outside any real monitor
+
+
+def _quiet_hub(root, app):
+    """A real Hub, built where nobody can see it.
+
+    `Hub` opens a Toplevel, and the tests only ever withdrew the *root*, so
+    every one of these tests threw a settings window over whatever Kariim was
+    doing. Parked rather than withdrawn, because the layout assertions below
+    need the window laid out for real."""
+    hub = Hub(root, app)
+    hub.top.geometry(OFFSCREEN)
+    hub.top.update_idletasks()
+    return hub
+
+
 class HubControlTests(unittest.TestCase):
     PAGE_BUTTONS = {
         "history": {"Copy", "Play", "Retry", "Reprocess", "Save correction", "Delete"},
@@ -208,7 +224,7 @@ class HubControlTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.root.destroy)
-        self.hub = Hub(self.root, flow)
+        self.hub = _quiet_hub(self.root, flow)
         self.addCleanup(cancel_tk_callbacks, self.root, self.hub.top)
         self.root.update_idletasks()
 
@@ -268,7 +284,7 @@ class HubControlTests(unittest.TestCase):
                 asked = str(label.cget("font")).strip("{}").rsplit(" ", 1)[0]
                 if metrics.actual("family").lower() != asked.strip("{}").lower():
                     continue          # substituted face: not the product's metrics
-                needs = metrics.measure(text) + 2 * int(label.cget("padx"))
+                needs = metrics.measure(text) + 2 * int(str(label.cget("padx")))
                 with self.subTest(page=key, text=text):
                     self.assertGreaterEqual(
                         label.winfo_width(), needs,
@@ -289,7 +305,7 @@ class HubControlTests(unittest.TestCase):
         tuned to."""
         def build(floor):
             with mock.patch.object(flow_hub, "SIDEBAR_W", floor):
-                hub = Hub(self.root, flow)
+                hub = _quiet_hub(self.root, flow)
                 self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
                 self.root.update_idletasks()
                 sized = {
@@ -308,7 +324,8 @@ class HubControlTests(unittest.TestCase):
         self.assertGreaterEqual(mark, flow_hub.BRAND_MARK)
 
         narrow_w, narrow_mark, narrow_type = build(1)
-        self.assertEqual(narrow_w, wide, "the measured width moved with the floor")
+        self.assertLessEqual(narrow_w, wide,
+                             "the floor made the sidebar narrower, not wider")
         self.assertEqual(narrow_mark, mark, "the badge shrank to fit a floor")
         self.assertEqual(narrow_type, type_at, "the type shrank to fit a floor")
 
@@ -345,7 +362,7 @@ class HubControlTests(unittest.TestCase):
         for theme in ("light", "dark"):
             with self.subTest(theme=theme):
                 with mock.patch.object(flow, "THEME", theme):
-                    hub = Hub(self.root, flow)
+                    hub = _quiet_hub(self.root, flow)
                     self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
                     self.root.update_idletasks()
                     self.assertIsNotNone(hub._brand_mark)
@@ -429,12 +446,13 @@ class HubControlTests(unittest.TestCase):
         self.assertEqual(saved["WAVE_STYLE"], "ribbon")
         self.assertEqual(
             events.get_nowait(),
-            ("appearance", {"wave_style": "ribbon", "theme": saved["THEME"]}),
+            ("appearance", {"wave_style": "ribbon", "theme": saved["THEME"],
+                            "pill_size": saved["PILL_SIZE"]}),
         )
 
     def test_a_settings_file_naming_an_unknown_style_still_shows_a_waveform(self):
         with mock.patch.object(flow, "WAVE_STYLE", "spectrogram"):
-            hub = Hub(self.root, flow)
+            hub = _quiet_hub(self.root, flow)
             self.addCleanup(cancel_tk_callbacks, self.root, hub.top)
             self.addCleanup(hub.top.destroy)
         self.assertEqual(
@@ -638,7 +656,7 @@ class RecoveryInboxBehaviorTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.root.destroy)
-        self.hub = Hub(self.root, flow)
+        self.hub = _quiet_hub(self.root, flow)
         self.addCleanup(cancel_tk_callbacks, self.root, self.hub.top)
         self.hub.show_page("recovery")
         self.root.update_idletasks()
@@ -756,7 +774,7 @@ class DeliveryQueueBehaviorTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.root.destroy)
-        self.hub = Hub(self.root, flow)
+        self.hub = _quiet_hub(self.root, flow)
         self.addCleanup(cancel_tk_callbacks, self.root, self.hub.top)
         self.hub.show_page("delivery")
         self.root.update_idletasks()

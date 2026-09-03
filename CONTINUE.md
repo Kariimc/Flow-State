@@ -8,7 +8,7 @@ Windows PC. The private repository is `github.com/Kariimc/Flow-State`.
 The reliability bundle and waveform text fix are on `main`. The app is split
 across `flow.py` (runtime), `flow_features.py` (durable data and text features),
 `flow_pill.py` (pill art and waveform styles), and `flow_hub.py` (Hub UI). The
-verified suite contains 155 tests, including 23 native Tk page/button tests. `PROGRESS.md` is the live source of truth for the
+verified suite contains 196 tests, including 27 native Tk page/button tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
 exact commit, measurements, and current next action.
 
 ## Set Up Another Windows PC
@@ -63,6 +63,9 @@ newer `data/` folder blindly.
    native UI check described in `HANDOFF.md`.
 
 ## Current Next Action
+
+Phase 1 of `PLAN.md`, in a fresh session: the platform layer. Read `PLAN.md`
+in full first. Phase 0 is done and its proof is recorded there.
 
 No repository work remains from the ten-feature reliability bundle. Do not
 install competitor desktop apps unless Kariim explicitly chooses a same-machine

@@ -61,11 +61,14 @@ WAVE_BAND = (0.117, 0.910)                 # top and bottom, of pill height
 # continuous trace rather than a short dash floating in the middle. Only the
 # badge holds it off, by this much of the pill's height.
 #
-# Kariim set this to 0.05 on 2026-08-22 to sit the trace closer to the badge.
-# It is held at 0.07 pending his word: at the smallest pill (125 by 18) 0.05
-# leaves under a pixel of gap and the trace draws over the badge, which
-# test_flow_pill guards. At his own pill (150 by 23) it is fine.
-WAVE_PAD = 0.07
+# Kariim's own value, settled by him on 2026-09-03: "use my value and stop me
+# shrinking the pill below my size." It was held at 0.07 for eleven days
+# because at a 125 by 18 pill 0.05 leaves under a pixel of gap and the trace
+# draws over the badge. The answer is his: that pill no longer exists. The
+# smallest size the app can be set to is his own 150 by 23 (flow.PILL_FLOOR,
+# enforced in Overlay._set_size and in the Hub's Appearance size control), and
+# at that height 0.05 is a clear gap. test_flow_pill asserts the floor.
+WAVE_PAD = 0.05
 
 # Holofoil on the badge's F. HOLO_CYCLES is how many bands of colour cross
 # the mark, HOLO_GRAIN the finer diffraction on top, HOLO_ANGLE the direction

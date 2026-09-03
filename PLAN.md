@@ -1,0 +1,245 @@
+# Flow State — the approved plan
+
+Approved by Kariim on 2026-09-03. Nine phases. One fresh session per phase.
+A phase is finished only when its proof is recorded here and the suite is green.
+The next phase always starts in a new session.
+
+## The decisions behind this plan
+
+- **Linux: full parity on both display systems.** X11 gets a direct port. Wayland
+  gets full parity through a per-desktop helper (GNOME shell extension, KWin
+  script, wlroots protocols for Sway/Hyprland/river/Wayfire). Approved knowing
+  it costs an extra phase.
+- **The local brain: offline only, strictly fenced.** It wakes only when Kariim
+  asks for it. Plain dictation never waits for it, never calls it, and its
+  stop-to-insert numbers must not move. It runs on the Iris Xe through OpenVINO,
+  not on the CPU, because this is an i5-1245U low-power chip.
+- **Linux first, sequential.** No parallel writing agents. Almost every phase
+  edits `flow.py` and `flow_hub.py`; two writers collide and the test suite is
+  the only proof there is. Agents are read-only inside a phase: research, second
+  opinion, verification. Firing fresh sessions and waiting for their reports is
+  a banned road (ledger F-65).
+
+## The machine this is built for
+
+15.6 GB RAM, Intel i5-1245U (2P + 8E, 12 threads), Intel Iris Xe integrated
+graphics, 10.9 GB free disk at plan time. Disk is the binding constraint: the
+Parakeet model plus the brain is roughly 2 GB of the 10.9 GB remaining.
+
+## Release gate (unchanged, applies to every phase)
+
+A phase does not land if it raises stop-to-insert p95, loses captured speech,
+overwrites newer user input, or weakens offline operation.
+
+---
+
+## Phase 0 — Land what is already unfinished
+
+**Why first:** work is sitting uncommitted and unpushed. Leaving it there through
+four Linux phases is a loose end waiting to trip a later session.
+
+- Finish and commit the packaging work (`packaging/`, `test_installer.py`).
+- Commit the DPI-aware `tools/shot.py` work and the doc updates.
+- Settle the three open loose ends:
+  - **E1** CORRECTED 2026-09-03. HANDOFF.md's note "local main is ahead of the
+    remote and has NOT been pushed" is stale and was repeated here without being
+    checked. Verified: `git rev-list --left-right --count origin/main...main`
+    returns `0 0`, and `git branch -a --no-merged main` returns nothing, so all
+    seven branches (local and remote) are already merged and the remote is in
+    sync. What is genuinely unsaved is the working tree only: the packaging
+    work, the DPI-aware shot tool, and the doc edits. Strike the stale line from
+    HANDOFF.md as part of Phase 0.
+  - **E2** SETTLED by Kariim on 2026-09-03, in his own words: "use my value and
+    stop me shrinking the pill below my size." So: set `WAVE_PAD` back to 0.05,
+    and floor the pill's size at his own 150 by 23 so it can never reach the
+    height where 0.05 rounds to under a pixel of gap. The floor belongs in the
+    Appearance size control and in `Overlay._set_size()`, and `test_flow_pill`
+    must assert the floor rather than the old pad value. Do not add a minimum
+    pixel gap as well; he did not ask for one, and it is offered separately.
+  - **E3** `tools/workbench/sync_baseline.py` is documented as shipped and has
+    never existed. Either build it or strike it from the docs.
+
+**Proof to record:** full suite green (185 at plan time), the installer produces
+a working double-click executable on a copy, `git status` clean, remote in sync.
+
+### PROOF — Phase 0 done, 2026-09-03
+
+**The suite: 196 tests, 0 failures.** `Ran 196 tests in 76.725s` then `OK`,
+one process, `.venv\Scripts\python.exe -m unittest`. Up from 185 because this
+phase added 4 installer tests and 6 pill-floor tests, and the working tree
+already carried 1 more from the DPI shot work. Per module: features 31, hub 27,
+runtime 82, pill 30, shot 4, workbench 18, installer 4. All seventeen Python,
+test, benchmark, tool and packaging files compile.
+
+**The installer: built from this source and run for real.** Two PyInstaller
+steps, both exit 0, producing `build/setup/Flow State Setup.exe`, 131 MB. Run
+on a copy - `USERPROFILE` and `LOCALAPPDATA` pointed at a throwaway folder, so
+his own Desktop shortcut, install and history were never in reach:
+
+- installed 1131 files, exit 0
+- Desktop shortcut created, and it points at the installed `Flow State.exe`
+- listed in Apps & features (checked in the registry before and after)
+- the installed program checked itself: **15 checks, 0 failed** - frozen, art
+  bundled, user folder writable and separate from the program folder, and every
+  native wheel imports (numpy, sounddevice, keyboard, pyperclip, sherpa_onnx,
+  pystray, PIL, faster_whisper), pill renders at every size
+- uninstalled: listing gone, shortcuts gone, install folder gone once its own
+  detached sweep-up finished (checked with a wait, not at the instant it exited)
+
+**E1 settled.** The stale "ahead of the remote and has NOT been pushed" line is
+struck from HANDOFF.md and replaced with what checking actually returns.
+
+**E2 settled, his value.** `WAVE_PAD` is 0.05. `flow.PILL_FLOOR` is his own
+150 by 23; the 125 by 18 "small" size is gone. The floor is enforced in
+`Overlay._set_size` (the only door into a new bar size, and the rest state is
+exempt because it is the badge alone, not a small bar) and in the Hub's
+Appearance size control, which filters on the floor rather than trusting the
+table. `test_flow_pill.PillFloorTests` asserts all of it - his value, the
+floor, that no offered size is under it, that a whole pixel of daylight
+survives at the floor, that `_set_size(125, 18)` comes back 150 by 23, and that
+the resting badge is not inflated. Looked at, not assumed: the pill was
+photographed at 150 by 23 recording, zoomed 10x, and the trace starts clear of
+the ring. No minimum pixel gap was added; he has not asked for one.
+
+**E3 struck, not built.** `sync_baseline.py` was drawn up for the workbench
+before this one - an HTML page you exported values out of, where an export
+could be older than the source with no way to say so. That page was deleted on
+2026-08-23. The workbench that exists has no export: it reads its values off
+the live modules that drew the window and writes them straight back into the
+source. There is nothing that can go stale, so there is nothing to stamp.
+
+**Still open, deliberately:** the first Windows launch of the pill is still
+owed. Layered-window transparency and `WS_EX_NOACTIVATE` cannot be proven by
+the suite or by a screenshot, only by running it. Check: launch it and watch
+the pill against a light desktop for a magenta square, then type into another
+window while it is up and confirm focus does not move. That is unchanged by
+this phase and belongs to Kariim's own next launch.
+
+---
+
+## Phase 1 — The platform layer
+
+**Why:** every Linux phase depends on this and nothing else can start until it
+is done.
+
+- Move all Windows-specific calls behind one interface (26 sites in `flow.py`,
+  2 in `flow_hub.py`). They cover: foreground window identity, window title and
+  process path, text injection, global hotkeys, clipboard sequence number,
+  layered/transparent overlay, `WS_EX_NOACTIVATE`, autostart registry, sound
+  cues, DPI awareness, and the Edit/RichEdit reader the accuracy watcher uses.
+- Windows behaviour must not change by one pixel or one millisecond.
+
+**Proof to record:** full suite green on Windows, `benchmark_flow.py` and
+`native_delivery_benchmark.py` within noise of their pre-refactor numbers, and a
+real Notepad insertion verified by hand.
+
+---
+
+## Phase 2 — Linux, X11, full build
+
+- Foreground window identity and process path via python-xlib.
+- Text injection via XTEST, both paste and type paths.
+- Global hotkeys via evdev, with the input-group requirement handled by the
+  installer rather than left to the user.
+- Clipboard via the X selection, including the Clipboard Shield sequence guard.
+- Autostart via an XDG desktop entry.
+- Sound cues without `winsound`.
+- The floating pill on an ARGB visual, click-through, never stealing focus.
+- The accuracy watcher's field reader via AT-SPI2.
+
+**Proof to record:** the suite green on Linux, all ten reliability features
+exercised on a real desktop, and a delivery benchmark against a real editor.
+Nothing runs on Kariim's machine until it has run on a throwaway box first.
+
+---
+
+## Phase 3 — Linux, Wayland, full parity
+
+Wayland blocks synthetic input and window identity by design. Full parity means
+one helper per desktop:
+
+- **GNOME:** a shell extension.
+- **KDE:** a KWin script.
+- **Sway / Hyprland / river / Wayfire:** the wlroots virtual-keyboard and
+  virtual-pointer protocols directly.
+- Global shortcuts through the XDG GlobalShortcuts portal where available.
+- Clipboard through wl-clipboard.
+- The pill through layer-shell.
+
+**Proof to record:** Focus Lock and Typing Collision Guard demonstrated working
+on GNOME Wayland and KDE Wayland, not assumed. Any desktop where parity is not
+reached is named in the README with what exactly is missing.
+
+---
+
+## Phase 4 — Linux proof and packaging
+
+- A Linux delivery benchmark equivalent to the guarded Notepad probe: a uniquely
+  named temporary document, insertion through the production path, exact payload
+  verified, only its own window closed.
+- A Linux installer that needs no Python knowledge.
+- README and handoff updated with real Linux numbers, never claims.
+
+**Proof to record:** median and p95 stop-to-insert on Linux, measured.
+
+---
+
+## Phase 5 — The speech engine
+
+- Bring in Parakeet TDT 0.6B v3 int8 through the existing sherpa-onnx path.
+- Measure it against Moonshine Base on Kariim's own corrected recordings, not on
+  vendor claims. Accuracy and stop-to-insert, median and p95.
+- **Known risk:** sherpa-onnx issue #2605 reports missing words with the int8 v3
+  export. If it reproduces on his audio, Moonshine Base stays the default and
+  that result is recorded here.
+- If it wins, 25 European languages and auto-detection come with it.
+
+**Proof to record:** the side-by-side numbers, and the decision either way.
+
+---
+
+## Phase 6 — The local brain
+
+- A small model (roughly 1 GB) running through OpenVINO on the Iris Xe.
+- Fenced: it wakes only on an explicit request. It is never in the plain
+  dictation path, and the stop-to-insert percentiles must not move.
+- Loads on demand, unloads when idle, so it does not hold 1 GB forever.
+
+**Proof to record:** plain-dictation percentiles before and after, proving the
+fence holds. Brain latency measured separately.
+
+---
+
+## Phase 7 — Real command mode and real context
+
+- Replace the nine keyword rules in `transform_selected_text` with the brain.
+  Anything Kariim can say, it can do. It must still refuse safely rather than
+  mangle a selection.
+- Replace the hardcoded process-name table in `choose_profile` with real context:
+  the text before, after and inside the selection, plus the app.
+- Everything stays offline.
+
+**Proof to record:** a fixed set of spoken commands run end to end, each one
+verified against the selection it was given.
+
+---
+
+## Phase 8 — Words while you speak
+
+- Partial text in the pill as the sentence forms; final text still delivered
+  once, through the same guarded path.
+- Partials must never be delivered to the target window.
+
+**Proof to record:** stop-to-insert unchanged, and the partial path proven
+unable to reach the target window.
+
+---
+
+## How each session ends
+
+1. The suite is run and its real result recorded, pass or fail.
+2. The proof named in the phase is produced and written into this file and
+   `PROGRESS.md`.
+3. Anything found and not fixed is written down with a working check and the
+   plain reason it is still open.
+4. The session ends. The next phase starts fresh.

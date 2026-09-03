@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 import winsound
 from pathlib import Path
-from tkinter import filedialog, font as tkfont, messagebox
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import numpy as np
 import pyperclip
@@ -241,6 +241,14 @@ class PillPreview(tk.Canvas):
         self._schedule()
 
 
+def _one_of(var, allowed, fallback):
+    """A variable's value when it is present and known, else the fallback."""
+    if var is None:
+        return fallback
+    value = var.get()
+    return value if value in allowed else fallback
+
+
 class Hub:
     # Ordered by how often a page is actually opened, not by kind. That is
     # why there is no longer a "SETTINGS" divider: settings and content pages
@@ -285,6 +293,7 @@ class Hub:
         self.mic_map = {"System default": None}
         self._init_vars()
         self.colors = DARK if self.theme_var.get() == "dark" else LIGHT
+        self._scroll_style = self._scrollbar_style(self.colors)
         self._build_shell()
         self.show_page("history")
 
@@ -315,6 +324,9 @@ class Hub:
                 getattr(a, "WAVE_STYLE", flow_pill.DEFAULT_STYLE),
                 flow_pill.KEY_TO_LABEL[flow_pill.DEFAULT_STYLE],
             )
+        )
+        self.pill_size_var = tk.StringVar(
+            value=getattr(a, "PILL_SIZE", "medium")
         )
         self.correction_mode_var = tk.StringVar(
             value=CORRECTION_MODE_LABELS.get(a.CORRECTION_MODE, "Always review")
@@ -414,8 +426,17 @@ class Hub:
         self.page_canvas = tk.Canvas(
             self.content, bg=c["paper"], highlightthickness=0,
         )
-        self.scrollbar = tk.Scrollbar(
+        # A bare `tk.Scrollbar` keeps the Windows default: a near-white
+        # trough. Against the dark paper that is a 240-grey strip down the
+        # full height of every page - the loudest thing in the window, and
+        # the one part of it nobody had drawn. Windows draws that classic
+        # scrollbar itself and ignores `troughcolor`, so the themed one is
+        # the only one that takes the palette. `clam` is the only built-in
+        # ttk theme that honours every colour here; nothing else in the Hub
+        # is a ttk widget, so switching it affects this scrollbar alone.
+        self.scrollbar = ttk.Scrollbar(
             self.content, orient="vertical", command=self.page_canvas.yview,
+            style=self._scroll_style,
         )
         self.page_canvas.configure(yscrollcommand=self.scrollbar.set)
         self.scrollbar.pack(side="right", fill="y")
@@ -641,6 +662,28 @@ class Hub:
                 icon.create_rectangle(x, top, x + 2.6, 15.0,
                                       outline=color, width=1.2)
         return icon
+
+    def _scrollbar_style(self, c):
+        """Name a scrollbar drawn in the Hub's own colours.
+
+        Set before a single widget exists: switching the ttk theme fires
+        `ttk::ThemeChanged` and relays the whole window out, so doing it
+        later would measure the sidebar under one theme and draw it under
+        another."""
+        style = ttk.Style(self.top)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:                       # no clam: keep the default
+            return "Vertical.TScrollbar"
+        name = "Flow.Vertical.TScrollbar"
+        style.configure(
+            name, background=c["border"], troughcolor=c["paper2"],
+            bordercolor=c["paper2"], arrowcolor=c["muted"],
+            darkcolor=c["paper2"], lightcolor=c["paper2"],
+            gripcount=0, relief="flat", arrowsize=12, width=11,
+        )
+        style.map(name, background=[("active", c["muted"])])
+        return name
 
     def _on_canvas_configure(self, event):
         if self._scroll_window:
@@ -1202,6 +1245,22 @@ class Hub:
             ).pack(side="left", padx=(6, 0))
         return frame
 
+    def _pill_sizes(self):
+        """The sizes this control may offer.
+
+        Kariim's floor, `flow.PILL_FLOOR`, is applied here and not merely
+        assumed from what `PILL_SIZES` happens to contain: his word on
+        2026-09-03 was "stop me shrinking the pill below my size", and a
+        control that offers a smaller one is the thing that has to be shut,
+        whatever a later edit puts in the table. Below the floor the
+        waveform's clearance from the F badge rounds to under a pixel.
+        """
+        sizes = dict(getattr(self.app, "PILL_SIZES", {"medium": (150, 23)}))
+        floor = getattr(self.app, "PILL_FLOOR", (150, 23))
+        allowed = [name for name, (w, h) in sizes.items()
+                   if w >= floor[0] and h >= floor[1]]
+        return allowed or ["medium"]
+
     def _pill_preview(self, host):
         """The real pill, drawn by the same code the overlay uses, animating
         the selected style off a canned level pattern."""
@@ -1228,6 +1287,13 @@ class Hub:
             "same six octave bands.",
             lambda host: self._choice(
                 host, self.wave_style_var, list(flow_pill.STYLE_LABELS), 18),
+        )
+        self._row(
+            section, "Size",
+            "How much desktop the floating pill takes up. Three drawn sizes; "
+            "the waveform keeps its clearance from the F badge at every one.",
+            lambda host: self._choice(
+                host, self.pill_size_var, self._pill_sizes(), 14),
         )
         self._row(section, "Preview",
                   "The pill exactly as it floats, with the selected style running.",
@@ -2159,6 +2225,12 @@ class Hub:
             "THEME": self.theme_var.get(),
             "WAVE_STYLE": flow_pill.LABEL_TO_KEY.get(
                 self.wave_style_var.get(), flow_pill.DEFAULT_STYLE),
+            # Guarded like `correction_mode_var` below: a Hub can be built
+            # without every control present, and saving must not depend on
+            # one existing.
+            "PILL_SIZE": _one_of(
+                getattr(self, "pill_size_var", None),
+                self._pill_sizes(), "medium"),
             "OPEN_HUB": bool(self.open_hub_var.get()),
             "CORRECTION_MODE": CORRECTION_MODE_VALUES.get(
                 self.correction_mode_var.get()
@@ -2191,7 +2263,8 @@ class Hub:
         try:
             self.app.ui_events.put((
                 "appearance",
-                {"wave_style": data["WAVE_STYLE"], "theme": data["THEME"]},
+                {"wave_style": data["WAVE_STYLE"], "theme": data["THEME"],
+                 "pill_size": data["PILL_SIZE"]},
             ))
         except (AttributeError, KeyError):
             pass

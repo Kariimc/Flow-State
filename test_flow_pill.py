@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -209,7 +210,12 @@ class PillArtTests(unittest.TestCase):
         self.assertEqual(kinds, {"line"})
 
     def test_nothing_is_drawn_left_of_the_f_badge(self):
-        for width, height in ((125, 18), (190, 26), (320, 40)):
+        # The floor is the smallest of these on purpose: it is the smallest
+        # pill the app can be put into, so it is the one where WAVE_PAD is
+        # tightest. See PillFloorTests below for why 125 by 18 is not here.
+        import flow
+
+        for width, height in (flow.PILL_FLOOR, (190, 26), (320, 40)):
             with self.subTest(size=(width, height)):
                 panel, badge = flow_pill.pill_layout(width, height)
                 self.assertGreaterEqual(panel.x0, badge[0] + badge[2])
@@ -415,3 +421,77 @@ class BadgeSourceTests(unittest.TestCase):
                                            places=1)
                     self.assertGreater(image.width, src_w)
 
+
+
+class PillFloorTests(unittest.TestCase):
+    """Kariim's floor, and the reason WAVE_PAD is his own 0.05 again.
+
+    His word, 2026-09-03: "use my value and stop me shrinking the pill below
+    my size." For eleven days the clearance between the waveform and the F
+    badge was held at 0.07 against his 0.05, because a 125 by 18 pill leaves
+    under a pixel of gap at his value and the trace draws over the badge.
+    The fix he chose was the other way round: keep his clearance and take the
+    pill that breaks it out of the app. These assert the floor holds, so
+    nothing quietly reintroduces a size his value cannot survive.
+    """
+
+    def setUp(self):
+        import flow
+
+        self.flow = flow
+
+    def test_his_value_is_what_ships(self):
+        self.assertEqual(flow_pill.WAVE_PAD, 0.05)
+
+    def test_the_floor_is_his_own_pill(self):
+        self.assertEqual(self.flow.PILL_FLOOR, (150, 23))
+
+    def test_no_offered_size_is_below_the_floor(self):
+        floor_w, floor_h = self.flow.PILL_FLOOR
+        self.assertTrue(self.flow.PILL_SIZES, "no sizes are offered at all")
+        for name, (width, height) in self.flow.PILL_SIZES.items():
+            with self.subTest(size=name):
+                self.assertGreaterEqual(width, floor_w)
+                self.assertGreaterEqual(height, floor_h)
+
+    def test_the_gap_survives_at_the_floor(self):
+        """A whole pixel of daylight between the badge and the trace."""
+        panel, badge = flow_pill.pill_layout(*self.flow.PILL_FLOOR)
+        self.assertGreaterEqual(panel.x0 - (badge[0] + badge[2]), 1.0)
+
+    def test_the_bar_cannot_be_set_below_the_floor(self):
+        """`Overlay._set_size` is the only door into a new bar size, so it is
+        where a hand-edited settings.json or a later caller is stopped."""
+        overlay = self.flow.Overlay.__new__(self.flow.Overlay)
+        overlay.resting = False
+        overlay.state = None
+        overlay.theme = "dark"
+        overlay.wave_style = "curves"
+        overlay.canvas = mock.Mock()
+        overlay.curves, overlay.tips, overlay.wave = [], [], None
+        for name in ("_draw_shadow", "_draw_pill", "_build_wave",
+                     "_build_partial_items"):
+            setattr(overlay, name, mock.Mock())
+
+        overlay._set_size(125, 18)
+
+        self.assertEqual((overlay.cur_w, overlay.cur_h), self.flow.PILL_FLOOR)
+
+    def test_the_resting_badge_is_exempt(self):
+        """The rest state is the badge alone, not a small bar: there is no
+        waveform in it to collide with anything, so the floor must not
+        inflate it back into a bar."""
+        overlay = self.flow.Overlay.__new__(self.flow.Overlay)
+        overlay.resting = True
+        overlay.state = None
+        overlay.theme = "dark"
+        overlay.wave_style = "curves"
+        overlay.canvas = mock.Mock()
+        overlay.curves, overlay.tips, overlay.wave = [], [], None
+        for name in ("_draw_shadow", "_draw_pill", "_build_wave",
+                     "_build_partial_items"):
+            setattr(overlay, name, mock.Mock())
+
+        overlay._set_size(23, 23)
+
+        self.assertEqual((overlay.cur_w, overlay.cur_h), (23, 23))

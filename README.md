@@ -13,6 +13,13 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 This builds the Python environment and downloads the speech models. Do it
 once. After that, use `run.bat` or the Desktop shortcut.
 
+For a PC with no Python on it, there is an installer instead: a single
+`Flow State Setup.exe` you double-click. It installs for one user, so it never
+asks for administrator rights, it appears in Apps & features like any other
+program, and it leaves an existing Flow State Desktop shortcut alone if that
+shortcut runs a copy from somewhere else. Building it is two commands, in
+HANDOFF.md §9.
+
 ## Run It
 
 Flow State can start with Windows when **Start with Windows** is enabled in the
@@ -30,8 +37,9 @@ file transcription, and statistics.
    - **Ctrl+Win+Shift+Space**: pause or resume that continuous session.
 5. The slim floating pill shows recording/transcribing state as a coloured
    ring around its F badge, and draws your voice beside it. Drag it to move
-   it; Flow State remembers the position. Pick one of six waveform styles
-   under **Appearance** in the Hub.
+   it; Flow State remembers the position. Pick one of six waveform styles,
+   and one of three sizes (medium, large, extra large), under **Appearance**
+   in the Hub. Saving changes the pill on screen straight away; no restart.
 6. Use the tray icon near the clock to open the Hub, restart, or quit.
 
 To quit, press **Esc** twice quickly, use the tray menu, or close the console
@@ -156,7 +164,7 @@ capture is available when Windows exposes a Stereo Mix input device.
 
 ## Performance Check
 
-The current suite contains 155 tests, including 23 native Tk page/button
+The current suite contains 196 tests, including 27 native Tk page/button
 tests. Run it in one process before and after a code change:
 
 ```powershell
