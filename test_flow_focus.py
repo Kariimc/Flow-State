@@ -27,6 +27,7 @@ import tkinter as tk
 
 import flow
 import flow_platform
+from test_quiet import demand_screen
 
 
 WS_EX_NOACTIVATE = 0x08000000
@@ -44,6 +45,7 @@ def _extended_style(root) -> int:
 class PillFocusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        demand_screen()
         if not isinstance(flow_platform.PLATFORM, flow_platform.WindowsPlatform):
             raise unittest.SkipTest("the no-activate flag is a Windows window style")
         try:

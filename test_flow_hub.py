@@ -11,6 +11,7 @@ import flow
 import flow_hub
 import flow_pill
 from flow_hub import Hub, PillPreview
+from test_quiet import demand_screen
 
 
 def cancel_tk_callbacks(root, owner):
@@ -193,6 +194,7 @@ class HubControlTests(unittest.TestCase):
     }
 
     def setUp(self):
+        demand_screen()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = tk.Tk()
@@ -637,6 +639,7 @@ class HubControlTests(unittest.TestCase):
 
 class RecoveryInboxBehaviorTests(unittest.TestCase):
     def setUp(self):
+        demand_screen()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = tk.Tk()
@@ -753,6 +756,7 @@ class RecoveryInboxBehaviorTests(unittest.TestCase):
 
 class DeliveryQueueBehaviorTests(unittest.TestCase):
     def setUp(self):
+        demand_screen()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = tk.Tk()

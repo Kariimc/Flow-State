@@ -395,8 +395,18 @@ before. Three-slicing plus a flattened panel solves both (see **The pill**).
 The formal suite is `test_flow_features.py`, `test_flow_hub.py`,
 `test_flow_runtime.py`, `test_flow_pill.py`, `test_flow_platform.py`,
 `test_flow_focus.py`, `test_shot.py`, `test_workbench.py` and
-`test_installer.py`. Run all 226 tests in one process
-from the repository root:
+`test_installer.py`.
+
+**The suite never opens a window on Kariim's screen.** Every test that builds a
+real Tk window calls `test_quiet.demand_screen()` first, which skips unless the
+machine is one nobody is sitting at: `FLOW_TESTS_MAY_USE_THE_SCREEN=1` in the
+environment, or a Linux box pointed at Xvfb. On Windows a Tk window lands on
+his desktop, in front of what he is doing, and can take his keyboard; he said
+to stop it, and a guard is worth more than a promise to remember. So the plain
+run below is 221 tests in ~28 seconds with 34 skipped, and those 34 run in full
+on the throwaway Linux box, which is where the standing rule says they belong.
+
+Run it from the repository root:
 
 ```powershell
 .venv\Scripts\python.exe -m unittest -v
@@ -446,7 +456,12 @@ Committed:
 - `flow_hub.py` — the full Hub UI.
 - `flow_platform.py` — the platform layer: every call only one operating system
   can answer, behind one interface, so a second OS is a subclass and not an
-  edit spread over thirty call sites.
+  edit spread over thirty call sites. Holds `WindowsPlatform` and
+  `LinuxX11Platform`; the Linux one names anything it is missing (python-xlib,
+  XTEST, evdev and the `input` group, AT-SPI2, a sound player) in `missing`
+  rather than half-working in silence.
+- `test_quiet.py` — the guard that stops the suite opening a window on the
+  screen Kariim is using. See §7.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
   `test_flow_pill.py`, `test_flow_platform.py`, `test_flow_focus.py`,
   `test_shot.py`, `test_workbench.py`, `test_installer.py` — 226 tests.

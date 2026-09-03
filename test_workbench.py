@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "tools", "workbench"))
 import workbench                                                  # noqa: E402
 
+from test_quiet import demand_screen                              # noqa: E402
+
 
 class SetConstantTests(unittest.TestCase):
     def rewrite(self, text, prefix, value):
@@ -119,6 +121,7 @@ class EmbeddedPillTests(unittest.TestCase):
     was the one you could not look at. These pin both halves."""
 
     def setUp(self):
+        demand_screen()
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
