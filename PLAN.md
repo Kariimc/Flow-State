@@ -97,9 +97,16 @@ Appearance size control, which filters on the floor rather than trusting the
 table. `test_flow_pill.PillFloorTests` asserts all of it - his value, the
 floor, that no offered size is under it, that a whole pixel of daylight
 survives at the floor, that `_set_size(125, 18)` comes back 150 by 23, and that
-the resting badge is not inflated. Looked at, not assumed: the pill was
-photographed at 150 by 23 recording, zoomed 10x, and the trace starts clear of
-the ring. No minimum pixel gap was added; he has not asked for one.
+the resting badge is not inflated. No minimum pixel gap was added; he has not
+asked for one.
+
+CORRECTED the same day. This block first said "the trace starts clear of the
+ring", on my own reading of the zoomed photograph. That was my eyes, which his
+standing order does not accept, and it was also wrong. Gemini looked at the
+same image and reported the opposite: "the waveform trace overlaps and draws
+directly on top of the red ring... 0 zoomed pixels of gap". The floor and the
+tests are sound; what they guard is not what is visible. See the open item in
+PROGRESS.md dated 2026-09-03 (found at close).
 
 **E3 struck, not built.** `sync_baseline.py` was drawn up for the workbench
 before this one - an HTML page you exported values out of, where an export
