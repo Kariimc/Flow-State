@@ -707,6 +707,20 @@ IPC_PORT = 47821
 
 
 def autostart_cmd() -> str:
+    if sys.platform.startswith("linux"):
+        import posixpath
+        # Desktop Entry Exec quoting is not shell quoting. Percent introduces
+        # a field code, so literal percent signs must also be escaped.
+        def quote(value):
+            value = str(value).replace("%", "%%")
+            for character in ("\\", '"', "`", "$"):
+                value = value.replace(character, "\\" + character)
+            value = value.replace("\\", "\\\\")
+            return '"' + value + '"'
+        args = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            args.append(posixpath.join(BASE_DIR, "flow.py"))
+        return " ".join(quote(arg) for arg in args)
     pyw = os.path.join(BASE_DIR, ".venv", "Scripts", "pythonw.exe")
     return '"%s" "%s"' % (pyw, os.path.join(BASE_DIR, "flow.py"))
 
@@ -1023,8 +1037,8 @@ def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None) ->
         original = _clipboard_restore_original
         _clipboard_restore_original = None
         _clipboard_last_sequence = None
-        if (inserted_sequence is not None
-                and current_sequence != inserted_sequence):
+        if (inserted_sequence is None
+                or current_sequence != inserted_sequence):
             return
         if original is not None:
             for attempt in range(3):
@@ -1046,11 +1060,20 @@ def inject(text: str, trailing_space: bool = True) -> float:
     # their fingers to leave the keyboard first.
     wait_for_modifiers_released()
 
+    if PLATFORM.name == "linux-x11" and any(
+        PLATFORM.is_pressed(key) for key in ("ctrl", "windows", "alt", "shift")
+    ):
+        raise RuntimeError("Release modifier keys before Linux text delivery")
+
     if INJECTION == "type":
         write_keys(text + (" " if trailing_space else ""))
         return time.time()
     payload = text + (" " if trailing_space else "")
+    if PLATFORM.name == "linux-x11" and clipboard_sequence() is None:
+        write_keys(payload)
+        return time.time()
     restore = None
+    paste_error = None
     copy_failed = False
     with _clipboard_restore_lock:
         if _clipboard_restore_original is not None:
@@ -1065,14 +1088,18 @@ def inject(text: str, trailing_space: bool = True) -> float:
             try:
                 old = pyperclip.paste()
             except Exception:
-                pass  # clipboard held an image or was locked
-        try:
-            pyperclip.copy(payload)
-        except Exception:
-            copy_failed = True
+                copy_failed = PLATFORM.name == "linux-x11"
+        if not copy_failed:
+            try:
+                pyperclip.copy(payload)
+            except Exception:
+                copy_failed = True
         if not copy_failed:
             inserted_sequence = clipboard_sequence()
-            send_keys("ctrl+v")
+            try:
+                send_keys("ctrl+v")
+            except Exception as exc:
+                paste_error = exc
             inserted_at = time.time()
             if old is not None:
                 if _clipboard_restore_original is None:
@@ -1091,6 +1118,8 @@ def inject(text: str, trailing_space: bool = True) -> float:
             threading.Thread(target=restore, daemon=True).start()
         except RuntimeError:
             restore()
+    if paste_error is not None:
+        raise paste_error
     return inserted_at
 
 

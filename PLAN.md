@@ -195,6 +195,12 @@ measuring tool's window handling is a different job.
 
 ## Phase 2 — Linux, X11, full build
 
+**2026-09-10 recovery: in progress, not complete.** An existing partial X11
+backend was found at `b5a7b8f`. The recovery branch adds safety fixes and native
+Xvfb/GTK/XDG regression proof; see `PROGRESS.md`. The phase's acceptance bar
+below remains unchanged. Input permissions/suppression, the ARGB click-through
+pill, audio, ten-feature validation and real-editor latency proof are still owed.
+
 - Foreground window identity and process path via python-xlib.
 - Text injection via XTEST, both paste and type paths.
 - Global hotkeys via evdev, with the input-group requirement handled by the

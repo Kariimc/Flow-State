@@ -8,6 +8,7 @@ value, because that is what a not-yet-built platform will run on and the
 callers must survive it.
 """
 
+import sys
 import unittest
 from unittest import mock
 
@@ -47,19 +48,22 @@ INTERFACE = (
 
 
 class PlatformSelectionTests(unittest.TestCase):
-    def test_this_machine_uses_the_windows_implementation(self):
-        self.assertIsInstance(flow_platform.PLATFORM, flow_platform.WindowsPlatform)
-        self.assertEqual(flow_platform.PLATFORM.name, "windows")
+    def test_this_machine_uses_its_platform_implementation(self):
+        expected = "windows" if sys.platform == "win32" else "linux-x11"
+        self.assertEqual(flow_platform.PLATFORM.name, expected)
 
     def test_flow_and_hub_share_the_one_instance(self):
         self.assertIs(flow.PLATFORM, flow_platform.PLATFORM)
         self.assertIs(flow_hub.PLATFORM, flow_platform.PLATFORM)
 
     def test_selection_is_by_platform_name(self):
-        self.assertIsInstance(
-            flow_platform.detect("win32"), flow_platform.WindowsPlatform
-        )
-        for other in ("linux", "darwin", "freebsd13"):
+        with mock.patch.object(flow_platform.WindowsPlatform, "__init__", return_value=None):
+            self.assertIsInstance(
+                flow_platform.detect("win32"), flow_platform.WindowsPlatform
+            )
+        with mock.patch.object(flow_platform.LinuxX11Platform, "__init__", return_value=None):
+            self.assertIsInstance(flow_platform.detect("linux"), flow_platform.LinuxX11Platform)
+        for other in ("darwin", "freebsd13"):
             chosen = flow_platform.detect(other)
             self.assertNotIsInstance(chosen, flow_platform.WindowsPlatform)
             self.assertIsInstance(chosen, flow_platform.Platform)
@@ -235,6 +239,7 @@ class DelegationTests(unittest.TestCase):
         self.assertFalse(flow.synthetic_keyboard)
 
 
+@unittest.skipUnless(sys.platform == "win32", "native Windows API checks")
 class WindowsImplementationTests(unittest.TestCase):
     """Real Windows calls, no mocks - these must answer on this machine."""
 

@@ -931,7 +931,9 @@ class DeliveryTests(unittest.TestCase):
             mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy") as copy,
-            mock.patch.object(flow, "clipboard_sequence", side_effect=[20, 21]),
+            mock.patch.object(flow, "clipboard_sequence", side_effect=(
+                [19, 20, 21] if flow.PLATFORM.name == "linux-x11" else [20, 21]
+            )),
             mock.patch.object(flow.time, "sleep"),
             mock.patch.object(flow.threading, "Thread", ImmediateThread),
         ):
@@ -945,7 +947,9 @@ class DeliveryTests(unittest.TestCase):
             mock.patch.object(flow.PLATFORM, "send_keys"),
             mock.patch.object(flow.pyperclip, "paste", return_value="before"),
             mock.patch.object(flow.pyperclip, "copy") as copy,
-            mock.patch.object(flow, "clipboard_sequence", side_effect=[20, 20]),
+            mock.patch.object(flow, "clipboard_sequence", side_effect=(
+                [19, 20, 20] if flow.PLATFORM.name == "linux-x11" else [20, 20]
+            )),
             mock.patch.object(flow.time, "sleep"),
             mock.patch.object(flow.threading, "Thread", ImmediateThread),
         ):
@@ -1040,7 +1044,10 @@ class DeliveryTests(unittest.TestCase):
             ) as paste,
             mock.patch.object(flow.pyperclip, "copy") as copy,
             mock.patch.object(
-                flow, "clipboard_sequence", side_effect=[20, 20, 21, 21]
+                flow, "clipboard_sequence", side_effect=(
+                    [19, 20, 20, 20, 21, 21] if flow.PLATFORM.name == "linux-x11"
+                    else [20, 20, 21, 21]
+                )
             ),
             mock.patch.object(flow.time, "sleep"),
             mock.patch.object(flow.threading, "Thread", DeferredThread),
@@ -1077,7 +1084,10 @@ class DeliveryTests(unittest.TestCase):
             ) as paste,
             mock.patch.object(flow.pyperclip, "copy") as copy,
             mock.patch.object(
-                flow, "clipboard_sequence", side_effect=[20, 21, 22, 22]
+                flow, "clipboard_sequence", side_effect=(
+                    [19, 20, 21, 21, 22, 22] if flow.PLATFORM.name == "linux-x11"
+                    else [20, 21, 22, 22]
+                )
             ),
             mock.patch.object(flow.time, "sleep"),
             mock.patch.object(flow.threading, "Thread", DeferredThread),

@@ -1,5 +1,61 @@
 # Flow State - Progress
 
+## Resume: X11 safety recovery, 2026-09-10
+
+Work is isolated on `codex/linux-x11-recovery`, based on `b5a7b8f`, in
+`C:/Users/Kariim/Dev/flow-state-x11-recovery`. Main has not been changed.
+The older Phase 1 handoff missed an existing partial X11 implementation.
+This session repairs that implementation; **Phase 2 is still incomplete**.
+
+Recovered: XFixes clipboard change tracking, safe paste-failure restoration,
+Unicode typing without per-character keymap races, failed-input propagation,
+modifier release retries, window-manager focus acknowledgement, hotkey repeat
+filtering, real XDG startup quoting and serialized AT-SPI reads that exclude
+password fields. Missing input devices and unsupported suppression now fail
+visibly instead of pretending readiness. Tests need explicit desktop permission.
+
+Windows verification: `Ran 250 tests in 27.613s`, `OK (skipped=40)`.
+Linux verification: `Ran 247 tests in 39.785s`, `OK (skipped=10)`; includes
+six native desktop checks for exact Unicode paste/type, same-owner clipboard
+changes, concurrent AT-SPI field/selection/password checks, stale accessibility
+bus handling and actual Gio startup launch with reserved path characters.
+Strengthened native/safety recheck: `Ran 29 tests in 6.004s`, `OK`, including
+real original-clipboard restoration and preservation of an external copy.
+After portable clipboard mock adjustments, Windows delivery recheck:
+`Ran 51 tests in 7.863s`, `OK`.
+Desktop-driving tests were intentionally skipped on the user's Windows desktop.
+Five new guards against baseline code: `Ran 5 tests in 2.323s`,
+`FAILED (failures=6)`, exit 1; restored code is checked by the Linux suite.
+Control-character/held-modifier baseline proof: `Ran 2 tests in 0.298s`,
+`FAILED (failures=5)`, exit 1; current code passes in the 29-test recheck.
+Local logs are under ignored `build/x11-proof/`. Linux uses an isolated Alpine
+3.24/Python 3.14 Xvfb/Openbox container, not a production distro/Python 3.12 claim.
+
+Remaining Phase 2: actual input-device permission installation and suppression,
+ARGB click-through pill, audio and ten-feature desktop validation, and measured
+real-editor stop-to-insert p95. Wayland, Linux installers and later competitive
+upgrades remain governed by Phases 3-8. No release or parity clearance is implied.
+Next action: finish Phase 2 against those checks in a disposable Linux desktop;
+do not restart reliability features already shipped on Windows.
+
+Gotchas proved this session:
+- Per-character scratch-key remapping corrupted Unicode under full-suite load.
+  Keep distinct mappings for missing symbols until shutdown, verify ownership,
+  and fail before input if capacity is exhausted. Direct typing's finite bank,
+  Caps Lock/layout limits and partial-prefix failure are documented in README.
+- Concurrent first AT-SPI reads aborted inside native dbind. Serialize readers
+  and probe a live accessibility bus before entering native code. Test with three
+  concurrent readers against real GTK fields, including a password field.
+- A `DISPLAY` value is not permission to drive the user's screen. The dedicated
+  Linux test helper owns its virtual display and opts in explicitly.
+- Pyperclip chose PowerShell under the Docker/WSL kernel; X11 explicitly selects
+  xclip. Clipboard Shield restores text only, never an unknown/newer sequence.
+- Direct typing rejects newline/tab before any key event so fallback cannot
+  submit a message or move to another field. Linux delivery also refuses to
+  proceed if a modifier is still held after the release wait.
+
+## Historical shipped state (2026-09-03)
+
 **Updated:** 2026-09-03
 **Last verified:** Shipped on `main`. Phases 0 and 1 of `PLAN.md` are done and pushed. Phase 1 put every call only one operating system can answer behind one interface in `flow_platform.py`; `flow.py` and `flow_hub.py` no longer contain the words `ctypes`, `windll`, `winsound`, `winreg`, `wintypes` or `keyboard.` at all, and 26 sites left `flow.py` with 2 leaving `flow_hub.py`. The floating pill is the brand art rebuilt at bar size with six selectable waveform styles, a holofoil F, an obsidian crystal, a red ring while the microphone is open, and a resting state that shrinks to the F; the Hub is retuned with a redrawn icon family and rounded section cards. The pill's clearance is Kariim's own `WAVE_PAD = 0.05` and its size floors at his own 150 by 23 (`flow.PILL_FLOOR`). **226 tests pass** on this machine in one 159.6-second process, including 27 native Tk Hub tests, 30 `test_flow_pill.py` tests, 25 platform-layer tests and 4 installer tests; all nineteen Python, test, benchmark, tool and packaging files compile. The installer is built and was run for real into a throwaway home folder: 1131 files installed, the installed program's own 15 checks all pass, and removal takes the listing, the shortcuts and the folder. **Nothing is owed on the pill any more.** Transparency was confirmed by Gemini on his real desktop, and focus is now proven by `test_flow_focus.py`, which reads `WS_EX_NOACTIVATE` back off the live window and then types real keys into another window while the pill is up.
 **Documentation audit:** README, HANDOFF, and CONTINUE describe the five production modules, the 226-test suite, the six waveform styles, the three pill sizes, the installer, and the three asset-keying routes in `assets/build_assets.py`.

@@ -217,6 +217,36 @@ not their desktop apps. Those numbers are browser-only evidence and are not a
 desktop-app speed ranking. Aqua was excluded because the browser control could
 not reproduce its held-Space interaction fairly.
 
+## Linux development status
+
+X11 is an incomplete developer port, not a packaged Linux release. The approved
+remaining work is in `PLAN.md`: input-device permission setup and suppression,
+transparent click-through overlay, audio verification, all reliability features
+on a real desktop, then Wayland helpers and Linux packaging.
+
+For an isolated Linux test container, install Python with Tk, NumPy, Pillow,
+python-xlib, evdev, pyperclip, keyboard, PyGObject, pyatspi, Xvfb, Openbox, xclip,
+GTK 3, D-Bus and the AT-SPI service. From the checkout inside that container:
+
+```sh
+dbus-run-session -- python tools/linux_test_session.py -v
+```
+
+The helper creates and closes its own virtual desktop and limits the suite to
+five minutes. A pre-existing `DISPLAY` never permits desktop-driving tests;
+the helper sets their explicit opt-in only for its private server.
+
+Paste is the default Unicode delivery path. Clipboard restoration protects
+text only, and skips restoration after a newer copy or an unknown change counter.
+Linux delivery holds text when a modifier remains pressed after its wait.
+Direct typing rejects newline/tab/control characters before sending any keys;
+multiline text uses paste. It requires Caps Lock off and uses a finite bank of unused keycodes
+for missing characters. Layout changes or exhausted capacity stop delivery;
+a mid-send failure can leave a partial prefix while the full item is queued.
+Normal exit restores only mappings Flow still owns. A crash can leave borrowed
+unused keycodes mapped until the X session resets. These are remaining port
+limits, not Windows/Linux feature-parity claims.
+
 ## Reinstall From Scratch
 
 Delete `.venv` and `models/`, then run `setup.ps1` again. For contributor

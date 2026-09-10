@@ -1,5 +1,27 @@
 # Flow State — Engineering Handoff
 
+## Current recovery, 2026-09-10
+
+`codex/linux-x11-recovery` repairs the partial X11 backend found in `b5a7b8f`.
+Read the current section of `PROGRESS.md` before the historical narrative below.
+Windows remains the shipped app; Phase 2 Linux is **not complete**. Current
+changes protect clipboard text on paste failure, reject unavailable input,
+deliver Unicode with stable key mappings, serialize native accessibility reads,
+exclude passwords, wait for focus acknowledgement, and launch XDG startup paths.
+New real-desktop tests run only on a helper-owned virtual Linux desktop.
+
+Windows suite: 250 tests, 27.613 seconds, OK with 40 deliberate skips.
+Linux suite: 247 tests, 39.785 seconds, OK with 10 Windows-only skips.
+Windows delivery recheck after test-fixture adjustments: 51 tests, 7.863 seconds, OK.
+Baseline regression proof: five tests, six assertion failures, exit 1.
+Exact Linux evidence and remaining work are recorded in `PROGRESS.md`.
+Setup, test invocation and direct-typing limits are in README's Linux section.
+Next: complete the remaining Phase 2 acceptance checks before Wayland work.
+No main merge, Linux release or competitive-parity claim is authorized by this
+recovery. Main merge still needs Kariim's fresh yes.
+
+## Historical implementation notes
+
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
 Hold or tap a hotkey, speak, and the text is inserted into the captured target
 window. No audio leaves the machine. The app uses five production modules:
@@ -21,7 +43,7 @@ compile.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
-rounded cards. **The first Windows launch is still owed**: layered-window
+rounded cards. **Historical note, superseded by PROGRESS.md's September 3 native proof:** the first Windows launch was still owed: layered-window
 transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
 elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
 there. Merged on Kariim's explicit approval ahead of that run.
