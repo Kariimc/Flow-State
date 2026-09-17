@@ -1,25 +1,25 @@
 # Flow State — Engineering Handoff
 
-## Current recovery, 2026-09-10
+## Current recovery, 2026-09-17
 
-`codex/linux-x11-recovery` repairs the partial X11 backend found in `b5a7b8f`.
-Read the current section of `PROGRESS.md` before the historical narrative below.
-Windows remains the shipped app; Phase 2 Linux is **not complete**. Current
-changes protect clipboard text on paste failure, reject unavailable input,
-deliver Unicode with stable key mappings, serialize native accessibility reads,
-exclude passwords, wait for focus acknowledgement, and launch XDG startup paths.
-New real-desktop tests run only on a helper-owned virtual Linux desktop.
+`codex/linux-x11-recovery` completes the tested Ubuntu 24.04 amd64 X11 preview.
+Read the current section of `PROGRESS.md` for the exact proof. The preview now
+includes XInput2 hotkeys with an evdev fallback, ownership-safe clipboard
+recovery, Unicode paste and type delivery, AT-SPI password exclusion, XDG
+startup, PulseAudio cues, a native transparent click-through pill, and an
+offline `.deb` with bundled speech and VAD models.
 
-Windows suite: 250 tests, 27.613 seconds, OK with 40 deliberate skips.
-Linux suite: 247 tests, 39.785 seconds, OK with 10 Windows-only skips.
-Windows delivery recheck after test-fixture adjustments: 51 tests, 7.863 seconds, OK.
-Baseline regression proof: five tests, six assertion failures, exit 1.
-Exact Linux evidence and remaining work are recorded in `PROGRESS.md`.
-Setup, test invocation and direct-typing limits are in README's Linux section.
-Next: complete the remaining Phase 2 acceptance checks before Wayland work.
-No main merge, Linux release or competitive-parity claim is authorized by this
-recovery. Main merge still needs Kariim's fresh yes.
+Final Windows suite: 262 tests in 23.848 seconds, OK with 44 deliberate desktop
+or platform skips. Final native X11 suite: 40 tests in 10.498 seconds, OK.
+Independent code review passed after reproducing and closing both clipboard
+races. Independent video review passed the real moving Ubuntu overlay for
+transparency, clipping, stability and waveform motion. Package install, upgrade
+and removal preserve user data and remove generated package bytecode.
 
+README contains the supported system, compositor requirement, package commands
+and direct-typing limits. This is X11 preview clearance only. Wayland and later
+engine work remain in `PLAN.md`. The branch may be pushed and PR #21 marked
+ready; merging to main still needs Kariim's fresh approval.
 ## Historical implementation notes
 
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.

@@ -33,6 +33,10 @@ class Platform:
 
     # ---- windows and their identity
 
+    def create_overlay_root(self, master=None):
+        import tkinter as tk
+        return tk.Toplevel(master) if master is not None else tk.Tk()
+
     def active_window_handle(self) -> int:
         return 0
 
@@ -440,7 +444,7 @@ class LinuxX11Platform(Platform):
 
     Windows answers all of this through one library that is always present.
     X11 does not: window identity is python-xlib, synthetic keys are the XTEST
-    extension, global hotkeys are evdev and need the user in the `input` group,
+    extension, global hotkeys prefer XInput2 with readable evdev as a fallback,
     and reading a text field is AT-SPI2 and needs the accessibility bus running.
     Any of those can be missing on a perfectly working desktop.
 
@@ -467,6 +471,7 @@ class LinuxX11Platform(Platform):
         self._xtest = None
         self._hotkeys = []
         self._evdev_threads = []
+        self._input_monitor = None
         self._clipboard_seq = 0
         self._clipboard_display = None
         self._clipboard_lock = threading.Lock()
@@ -478,6 +483,10 @@ class LinuxX11Platform(Platform):
         self._setup_sound()
 
     # ---- wiring
+
+    def create_overlay_root(self, master=None):
+        from flow_linux_overlay import LinuxOverlayRoot
+        return LinuxOverlayRoot(master)
 
     def _setup_display(self):
         try:
@@ -1013,13 +1022,12 @@ class LinuxX11Platform(Platform):
         return evdev
 
     def add_hotkey(self, combo: str, callback):
-        """Global hotkeys through evdev, because an X11 grab is not global.
+        """Global hotkeys through XInput2, with readable evdev as fallback.
 
-        `XGrabKey` is lost the moment another client holds a grab, which is any
-        open menu, so a hotkey would silently stop working while a menu is up.
-        evdev reads the key device itself and keeps working. The cost is
-        readable input devices. Linux permission setup is still a packaging
-        prerequisite; registration fails visibly when none are available.
+        `XGrabKey` is lost while another client holds a grab, such as an open
+        menu. XInput2 keeps observing the X11 session without device-file
+        permission. If XInput2 is unavailable, evdev requires readable input
+        devices; registration fails visibly when neither route is available.
         """
         return self._register(combo, callback, "hotkey")
 
@@ -1039,8 +1047,6 @@ class LinuxX11Platform(Platform):
     def _register(self, combo, callback, kind):
         if self._display is None or self._xtest is None:
             raise RuntimeError("X11 dictation requires a display with XTEST")
-        if self._require_evdev() is None:
-            raise RuntimeError("Global hotkeys require evdev and readable keyboard devices")
         wanted = None
         if combo is not None:
             wanted = {p.strip().lower() for p in str(combo).split("+") if p.strip()}
@@ -1062,11 +1068,23 @@ class LinuxX11Platform(Platform):
         return cls._EVDEV_NAMES.get(raw, raw.replace("KEY_", "").lower())
 
     def _ensure_reader(self):
+        if self._input_monitor is not None:
+            if self._input_monitor.error:
+                raise RuntimeError("Linux keyboard observation failed: " + self._input_monitor.error)
+            return
+        from flow_linux_input import X11InputMonitor
+        try:
+            self._input_monitor = X11InputMonitor(self._fire)
+            import atexit
+            atexit.register(self._input_monitor.close)
+            return
+        except Exception as exc:
+            self.missing.append("XInput2 keyboard observation: " + str(exc))
         if self._evdev_threads:
             return
         evdev = self._require_evdev()
         if evdev is None:
-            return
+            raise RuntimeError("Linux keyboard observation requires XInput2 or readable evdev devices")
         try:
             devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
         except OSError as exc:
@@ -1086,6 +1104,13 @@ class LinuxX11Platform(Platform):
             )
             thread.start()
             self._evdev_threads.append(thread)
+
+    def keyboard_error(self):
+        if self._input_monitor is not None:
+            return self._input_monitor.error
+        if self._evdev_threads and not all(t.is_alive() for t in self._evdev_threads):
+            return "A Linux keyboard disconnected; restart Flow State to reconnect safely"
+        return None
 
     def _read_device(self, device, evdev):
         held = set()
@@ -1168,11 +1193,14 @@ class LinuxX11Platform(Platform):
 
         player, args = self._player
         try:
-            subprocess.Popen(
+            process = subprocess.Popen(
                 [player] + args + [path],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
+            # Reap the short-lived player without delaying the key handler.
+            threading.Thread(target=process.wait, daemon=True,
+                             name="flow-audio-reaper").start()
         except OSError:
             pass
 
@@ -1187,6 +1215,9 @@ class LinuxX11Platform(Platform):
         type so a compositor treats it as furniture rather than an application
         window.
         """
+        if getattr(root, "native_alpha", False):
+            root._passive()
+            return
         if self._display is None:
             return
         try:

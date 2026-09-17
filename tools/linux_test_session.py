@@ -38,6 +38,9 @@ def main():
         manager = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
         children.append(manager)
+        compositor = subprocess.Popen(["picom", "--backend", "xrender"], env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        children.append(compositor)
         return subprocess.run(
             [sys.executable, "-c",
              "import faulthandler, unittest; faulthandler.dump_traceback_later(120); "

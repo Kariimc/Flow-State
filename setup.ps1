@@ -38,6 +38,14 @@ if (-not (Test-Path $vad)) {
     Write-Host "==> Silero VAD already present, skipping." -ForegroundColor DarkGray
 }
 
+$vadLicense = "models\SILERO_LICENSE"
+if (-not (Test-Path $vadLicense)) {
+    Write-Host "==> Downloading the Silero VAD license..." -ForegroundColor Cyan
+    $licenseUrl = "https://raw.githubusercontent.com/snakers4/silero-vad/master/LICENSE"
+    curl.exe -L --fail -o $vadLicense $licenseUrl
+} else {
+    Write-Host "==> Silero VAD license already present, skipping." -ForegroundColor DarkGray
+}
 Write-Host ""
 Write-Host "Done. Start it with:  .\run.bat" -ForegroundColor Green
 

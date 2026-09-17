@@ -130,7 +130,7 @@ class LinuxDesktopTests(unittest.TestCase):
             base.mkdir()
             script = base / "flow.py"
             script.write_text('from pathlib import Path\nPath(__file__).with_suffix(".ran").write_text("ok")\n')
-            with mock.patch.object(flow, "BASE_DIR", str(base)), mock.patch.dict(
+            with mock.patch.object(flow, "APP_DIR", str(base)), mock.patch.dict(
                 os.environ, {"XDG_CONFIG_HOME": directory}
             ):
                 self.platform.set_autostart("FlowStateTest", True, flow.autostart_cmd())

@@ -7,6 +7,20 @@ from flow_platform import LinuxX11Platform
 
 
 class LinuxSafetyTests(unittest.TestCase):
+    def test_failed_keyboard_monitor_blocks_delivery_before_any_input(self):
+        import flow
+        with mock.patch.object(flow, "PLATFORM", SimpleNamespace(
+            keyboard_error=lambda: "connection lost"
+        )), mock.patch.object(flow, "send_keys") as send, mock.patch.object(flow, "write_keys") as write:
+            with self.assertRaisesRegex(RuntimeError, "keyboard monitoring"):
+                flow.inject("kept recovery text")
+            send.assert_not_called()
+            write.assert_not_called()
+
+    def test_keyboard_health_exposes_late_monitor_failure(self):
+        self.platform._input_monitor = SimpleNamespace(error="connection lost")
+        self.assertEqual(self.platform.keyboard_error(), "connection lost")
+
     def setUp(self):
         bus = mock.patch.dict("os.environ", {"DBUS_SESSION_BUS_ADDRESS": "test-only"})
         bus.start()
@@ -109,13 +123,13 @@ class LinuxSafetyTests(unittest.TestCase):
 
     def test_failed_paste_still_restores_only_owned_clipboard(self):
         import flow
-        for current in (7, 8):
+        for current in (8, 9):
             callbacks = []
             with self.subTest(current=current), mock.patch.object(flow, "PLATFORM", self.platform), mock.patch.object(
                 flow, "wait_for_modifiers_released"
             ), mock.patch.object(flow, "INJECTION", "paste"), mock.patch.object(
-                flow, "clipboard_sequence", side_effect=[7, 7, current]
-            ), mock.patch.object(flow.pyperclip, "paste", return_value="original"), mock.patch.object(
+                flow, "clipboard_sequence", side_effect=[7, 8, current, current]
+            ), mock.patch.object(flow.pyperclip, "paste", side_effect=["original", "speech", "speech"]), mock.patch.object(
                 flow.pyperclip, "copy"
             ) as copy, mock.patch.object(flow, "send_keys", side_effect=RuntimeError("XTEST failed")), mock.patch.object(
                 flow, "_clipboard_restore_original", None
@@ -129,15 +143,96 @@ class LinuxSafetyTests(unittest.TestCase):
                 self.assertEqual(len(callbacks), 1)
                 callbacks[0]()
                 self.assertEqual(copy.call_args_list, [mock.call("speech")] + (
-                    [mock.call("original")] if current == 7 else []
+                    [mock.call("original")] if current == 8 else []
                 ))
 
+    def test_paste_waits_for_x11_to_serve_the_new_payload(self):
+        import flow
+        callbacks = []
+        with mock.patch.object(flow, "PLATFORM", self.platform), mock.patch.object(
+            flow, "wait_for_modifiers_released"
+        ), mock.patch.object(self.platform, "is_pressed", return_value=False), mock.patch.object(
+            flow, "clipboard_sequence", side_effect=[4, 5, 5]
+        ), mock.patch.object(
+            flow.pyperclip, "paste", side_effect=["original", "original", "speech"]
+        ) as paste, mock.patch.object(flow.pyperclip, "copy") as copy, mock.patch.object(
+            flow, "send_keys"
+        ) as send, mock.patch.object(
+            flow, "_clipboard_restore_original", None
+        ), mock.patch.object(flow, "_clipboard_last_sequence", None), mock.patch.object(
+            flow, "_clipboard_restore_token", 0
+        ), mock.patch.object(
+            flow.threading, "Thread",
+            side_effect=lambda **kw: callbacks.append(kw["target"]) or mock.Mock()
+        ), mock.patch.object(flow.time, "sleep"):
+            flow.inject("speech", trailing_space=False)
+
+        self.assertEqual(paste.call_count, 3)
+        copy.assert_called_once_with("speech")
+        send.assert_called_once_with("ctrl+v")
+
+    def test_clipboard_readiness_failure_restores_owned_original(self):
+        import flow
+        callbacks = []
+        with mock.patch.object(flow, "PLATFORM", self.platform), mock.patch.object(
+            flow, "wait_for_modifiers_released"
+        ), mock.patch.object(self.platform, "is_pressed", return_value=False), mock.patch.object(
+            flow, "clipboard_sequence", side_effect=[10, 11, 11, 11]
+        ), mock.patch.object(
+            flow.pyperclip, "paste", side_effect=["original", RuntimeError("xclip not ready"), "speech"]
+        ), mock.patch.object(flow.pyperclip, "copy") as copy, mock.patch.object(
+            flow, "send_keys"
+        ) as send, mock.patch.object(flow, "write_keys") as write, mock.patch.object(
+            flow, "_clipboard_restore_original", None
+        ), mock.patch.object(flow, "_clipboard_last_sequence", None), mock.patch.object(
+            flow, "_clipboard_restore_token", 0
+        ), mock.patch.object(
+            flow.threading, "Thread",
+            side_effect=lambda **kw: callbacks.append(kw["target"]) or mock.Mock()
+        ), mock.patch.object(flow.time, "sleep"):
+            flow.inject("speech", trailing_space=False)
+            self.assertEqual(len(callbacks), 1)
+            callbacks[0]()
+
+        send.assert_not_called()
+        write.assert_called_once_with("speech")
+        self.assertEqual(copy.call_args_list, [mock.call("speech"), mock.call("original")])
+    def test_external_copy_during_confirmation_is_never_restored_over(self):
+        import flow
+        callbacks = []
+        with mock.patch.object(flow, "PLATFORM", self.platform), mock.patch.object(
+            flow, "wait_for_modifiers_released"
+        ), mock.patch.object(self.platform, "is_pressed", return_value=False), mock.patch.object(
+            flow, "clipboard_sequence", side_effect=[10, 12, 12]
+        ), mock.patch.object(
+            flow.pyperclip, "paste", side_effect=["original", "external copy", "external copy"]
+        ), mock.patch.object(flow.pyperclip, "copy") as copy, mock.patch.object(
+            flow, "send_keys"
+        ) as send, mock.patch.object(flow, "write_keys") as write, mock.patch.object(
+            flow, "_clipboard_restore_original", None
+        ), mock.patch.object(flow, "_clipboard_last_sequence", None), mock.patch.object(
+            flow, "_clipboard_restore_token", 0
+        ), mock.patch.object(
+            flow.threading, "Thread",
+            side_effect=lambda **kw: callbacks.append(kw["target"]) or mock.Mock()
+        ), mock.patch.object(flow.time, "monotonic", side_effect=[0.0, 1.0]), mock.patch.object(
+            flow.time, "sleep"
+        ):
+            flow.inject("speech", trailing_space=False)
+            self.assertEqual(len(callbacks), 1)
+            callbacks[0]()
+
+        send.assert_not_called()
+        write.assert_called_once_with("speech")
+        self.assertEqual(copy.call_args_list, [mock.call("speech")])
     def test_no_keyboard_devices_rejects_registration(self):
         self.platform._display = mock.Mock()
         self.platform._xtest = mock.Mock()
         evdev = mock.Mock()
         evdev.list_devices.return_value = []
-        with mock.patch.object(self.platform, "_require_evdev", return_value=evdev):
+        with mock.patch.object(self.platform, "_require_evdev", return_value=evdev), mock.patch(
+            "flow_linux_input.X11InputMonitor", side_effect=RuntimeError("XI2 unavailable")
+        ):
             with self.assertRaisesRegex(RuntimeError, "No readable"):
                 self.platform.add_hotkey("ctrl+windows", lambda: None)
         self.assertEqual(self.platform._hotkeys, [])
@@ -175,7 +270,7 @@ class LinuxSafetyTests(unittest.TestCase):
         import flow
         with mock.patch.object(flow.sys, "platform", "linux"), mock.patch.object(
             flow.sys, "executable", "/opt/Flow State/bin/python"
-        ), mock.patch.object(flow, "BASE_DIR", "/opt/100% Flow"):
+        ), mock.patch.object(flow, "APP_DIR", "/opt/100% Flow"):
             self.assertEqual(flow.autostart_cmd(),
                              '"/opt/Flow State/bin/python" "/opt/100%% Flow/flow.py"')
 

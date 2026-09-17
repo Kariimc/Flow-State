@@ -217,36 +217,50 @@ not their desktop apps. Those numbers are browser-only evidence and are not a
 desktop-app speed ranking. Aqua was excluded because the browser control could
 not reproduce its held-Space interaction fairly.
 
-## Linux development status
+## Linux X11 preview
 
-X11 is an incomplete developer port, not a packaged Linux release. The approved
-remaining work is in `PLAN.md`: input-device permission setup and suppression,
-transparent click-through overlay, audio verification, all reliability features
-on a real desktop, then Wayland helpers and Linux packaging.
+Flow State now has a tested Ubuntu 24.04 amd64 X11 preview. It is not Linux-wide
+parity: Wayland remains a later phase, and single-key suppression is unavailable.
+The normal Ctrl+Win chords use XInput2 first. Readable evdev devices and `input`
+group permission are required only when XInput2 is unavailable.
 
-For an isolated Linux test container, install Python with Tk, NumPy, Pillow,
-python-xlib, evdev, pyperclip, keyboard, PyGObject, pyatspi, Xvfb, Openbox, xclip,
-GTK 3, D-Bus and the AT-SPI service. From the checkout inside that container:
+The desktop needs an active compositor such as picom so the floating pill can
+use real transparent corners. Flow refuses to show an opaque replacement when
+no compositor is active. For the isolated test desktop, install Python 3.12 with
+Tk, NumPy, Pillow and ImageTk, python-xlib, evdev, pyperclip, PyGObject, pyatspi,
+Xvfb, Openbox, picom, xclip, GTK 3, D-Bus and the AT-SPI service. Then run:
 
 ```sh
-dbus-run-session -- python tools/linux_test_session.py -v
+dbus-run-session -- python3 tools/linux_test_session.py -v
 ```
 
 The helper creates and closes its own virtual desktop and limits the suite to
-five minutes. A pre-existing `DISPLAY` never permits desktop-driving tests;
-the helper sets their explicit opt-in only for its private server.
+five minutes. A pre-existing `DISPLAY` never permits desktop-driving tests.
 
-Paste is the default Unicode delivery path. Clipboard restoration protects
-text only, and skips restoration after a newer copy or an unknown change counter.
-Linux delivery holds text when a modifier remains pressed after its wait.
-Direct typing rejects newline/tab/control characters before sending any keys;
-multiline text uses paste. It requires Caps Lock off and uses a finite bank of unused keycodes
-for missing characters. Layout changes or exhausted capacity stop delivery;
-a mid-send failure can leave a partial prefix while the full item is queued.
-Normal exit restores only mappings Flow still owns. A crash can leave borrowed
-unused keycodes mapped until the X session resets. These are remaining port
-limits, not Windows/Linux feature-parity claims.
+Build the self-contained preview package on Ubuntu 24.04 amd64 from a prepared
+Python 3.12 environment whose dependencies are already installed:
 
+```sh
+python3 packaging/build_linux.py \
+  --vendor /path/to/venv/lib/python3.12/site-packages \
+  --output build/flow-state-linux-amd64.deb
+sudo apt install ./build/flow-state-linux-amd64.deb
+```
+
+Open **Flow State** from the applications menu or run `flow-state --hub`.
+Installation and removal preserve the user's dictionary, settings, history and
+recordings. The package bundles both speech models and performs no download when
+installed.
+
+Paste is the default Unicode delivery path. Clipboard restoration protects text
+only and skips restoration after a newer copy or an unknown change counter.
+Linux delivery holds text while a modifier remains pressed. Direct typing
+rejects newline, tab and control characters before sending input; multiline text
+uses paste. It requires Caps Lock off and borrows a finite bank of unused
+keycodes for missing characters. Layout changes or exhausted capacity stop
+delivery. A mid-send failure can leave a partial prefix while the full item is
+queued. Normal exit restores only mappings Flow still owns; an X-session reset
+clears any mapping left by a crash.
 ## Reinstall From Scratch
 
 Delete `.venv` and `models/`, then run `setup.ps1` again. For contributor

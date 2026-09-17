@@ -1095,7 +1095,7 @@ class Hub:
     def _page_general(self):
         self._intro("Control how Flow State starts, listens, and inserts text.")
         section = self._section("Startup", "Keep Flow State ready without opening a full window.")
-        self._row(section, "Start with Windows", "Launch quietly in the system tray.",
+        self._row(section, "Start at login", "Launch quietly in the system tray.",
                   lambda host: Switch(host, self.autostart_var, self.colors))
         self._row(section, "Open Hub at startup", "Show this window after Flow State launches.",
                   lambda host: Switch(host, self.open_hub_var, self.colors))
@@ -1288,6 +1288,16 @@ class Hub:
         self._row(section, "Preview",
                   "The pill exactly as it floats, with the selected style running.",
                   self._pill_preview)
+        if PLATFORM.name.startswith("linux"):
+            def positions(host):
+                choices = {"Bottom center": "bottom-center", "Bottom left": "bottom-left",
+                           "Bottom right": "bottom-right", "Top center": "top-center"}
+                selected = tk.StringVar(host, value="Choose position")
+                control = self._choice(host, selected, list(choices), 18)
+                selected.trace_add("write", lambda *_: self.app.ui_events.put(
+                    ("pill_position", choices[selected.get()])))
+                return control
+            self._row(section, "Screen position", "Move the pill while keeping clicks on your work.", positions)
         tk.Label(
             section,
             text="The pill is the shipped brand art rebuilt at bar size, so the "
