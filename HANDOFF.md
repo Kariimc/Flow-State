@@ -1,5 +1,27 @@
 # Flow State — Engineering Handoff
 
+## Current recovery, 2026-09-17
+
+`codex/linux-x11-recovery` completes the tested Ubuntu 24.04 amd64 X11 preview.
+Read the current section of `PROGRESS.md` for the exact proof. The preview now
+includes XInput2 hotkeys with an evdev fallback, ownership-safe clipboard
+recovery, Unicode paste and type delivery, AT-SPI password exclusion, XDG
+startup, PulseAudio cues, a native transparent click-through pill, and an
+offline `.deb` with bundled speech and VAD models.
+
+Final Windows suite: 262 tests in 23.848 seconds, OK with 44 deliberate desktop
+or platform skips. Final native X11 suite: 40 tests in 10.498 seconds, OK.
+Independent code review passed after reproducing and closing both clipboard
+races. Independent video review passed the real moving Ubuntu overlay for
+transparency, clipping, stability and waveform motion. Package install, upgrade
+and removal preserve user data and remove generated package bytecode.
+
+README contains the supported system, compositor requirement, package commands
+and direct-typing limits. This is X11 preview clearance only. Wayland and later
+engine work remain in `PLAN.md`. The branch may be pushed and PR #21 marked
+ready; merging to main still needs Kariim's fresh approval.
+## Historical implementation notes
+
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
 Hold or tap a hotkey, speak, and the text is inserted into the captured target
 window. No audio leaves the machine. The app uses five production modules:
@@ -21,7 +43,7 @@ compile.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
-rounded cards. **The first Windows launch is still owed**: layered-window
+rounded cards. **Historical note, superseded by PROGRESS.md's September 3 native proof:** the first Windows launch was still owed: layered-window
 transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
 elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
 there. Merged on Kariim's explicit approval ahead of that run.

@@ -14,6 +14,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+if sys.platform != "win32":
+    raise unittest.SkipTest("Windows installer requires Windows registry and shortcuts")
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "packaging"))
 import install                                                    # noqa: E402

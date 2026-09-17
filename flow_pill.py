@@ -552,6 +552,8 @@ def _key_out(rgba, key):
     import numpy as np
     from PIL import Image
 
+    if key is None:
+        return rgba.copy()
     keyed = tuple(int(key[i:i + 2], 16) for i in (1, 3, 5))
     a = np.asarray(rgba).astype(np.int16)
     rgb, alpha = a[:, :, :3].copy(), a[:, :, 3]

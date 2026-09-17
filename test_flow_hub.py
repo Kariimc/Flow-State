@@ -1,4 +1,5 @@
 import queue
+import sys
 import tempfile
 import tkinter as tk
 import unittest
@@ -399,6 +400,14 @@ class HubControlTests(unittest.TestCase):
         return found
 
     def test_appearance_uses_the_real_icon_family(self):
+        # A fresh checkout has the source art, not the ignored generated ICOs.
+        with mock.patch.object(flow, "ICON_FILE", str(Path(self.temp.name) / "flow.ico")), mock.patch.object(
+            flow, "TRAY_ICON_FILE", str(Path(self.temp.name) / "tray.ico")
+        ):
+            self.assertTrue(flow.build_brand_icons())
+            self._check_icon_family()
+
+    def _check_icon_family(self):
         self.hub.show_page("appearance")
         self.root.update_idletasks()
         labels = []
@@ -533,6 +542,7 @@ class HubControlTests(unittest.TestCase):
                         button.winfo_rootx() + button.winfo_width(), right
                     )
 
+    @unittest.skipUnless(sys.platform == "win32", "native Windows Edit control")
     def test_native_standard_edit_snapshot_and_password_exclusion(self):
         ctypes = flow.PLATFORM.ctypes
         wintypes = flow.PLATFORM.wintypes

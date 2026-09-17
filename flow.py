@@ -111,6 +111,16 @@ def _app_dirs():
     Installed, they cannot be the same. The program is read-only under
     Program Files, so settings, history, recordings and the downloaded speech
     models belong to the user instead, under their own AppData."""
+    if sys.platform.startswith("linux") and (
+        getattr(sys, "frozen", False) or os.environ.get("FLOW_STATE_INSTALLED") == "1"
+    ):
+        code = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+        base = os.environ.get("XDG_DATA_HOME", "")
+        if not os.path.isabs(base):
+            base = os.path.expanduser("~/.local/share")
+        mine = os.path.join(base, "flow-state")
+        os.makedirs(mine, mode=0o700, exist_ok=True)
+        return code, mine
     if getattr(sys, "frozen", False):
         # `_MEIPASS` is where the packager actually puts the shipped files.
         # Not the folder holding the .exe: that holds the .exe and an
@@ -191,8 +201,14 @@ BLOCK = 1600  # 0.1 s of audio per callback
 VAD_MAX_SPEECH = 3.5  # measured cap keeps final stop-to-text p95 under 450 ms
 
 BASE_DIR = BASE_DIR_          # the user's own files; see `_app_dirs`
-MOONSHINE_DIR = os.path.join(BASE_DIR, "models", "sherpa-onnx-moonshine-base-en-int8")
-VAD_MODEL = os.path.join(BASE_DIR, "models", "silero_vad.onnx")
+def _model_path(name):
+    user = os.path.join(BASE_DIR, "models", name)
+    bundled = os.path.join(APP_DIR, "models", name)
+    return user if os.path.exists(user) or not os.path.exists(bundled) else bundled
+
+
+MOONSHINE_DIR = _model_path("sherpa-onnx-moonshine-base-en-int8")
+VAD_MODEL = _model_path("silero_vad.onnx")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 HISTORY = HistoryStore(DATA_DIR)
 RECOVERY = RecoveryJournal(DATA_DIR)
@@ -535,7 +551,10 @@ class WhisperEngine:
     def __init__(self):
         from faster_whisper import WhisperModel
 
-        self.model = WhisperModel(WHISPER_SIZE, device="cpu", compute_type="int8")
+        options = {}
+        if sys.platform.startswith("linux") and os.environ.get("FLOW_STATE_INSTALLED") == "1":
+            options["local_files_only"] = True
+        self.model = WhisperModel(WHISPER_SIZE, device="cpu", compute_type="int8", **options)
 
     def transcribe(self, audio: np.ndarray) -> str:
         options = {
@@ -554,6 +573,8 @@ def load_engine():
     if ENGINE == "moonshine":
         if os.path.isdir(MOONSHINE_DIR):
             return MoonshineEngine()
+        if sys.platform.startswith("linux") and os.environ.get("FLOW_STATE_INSTALLED") == "1":
+            raise RuntimeError("The bundled Moonshine model is missing. Reinstall the Linux package.")
         print("Moonshine model folder missing (%s) - falling back to Whisper.\n"
               "See README.md for the model download command." % MOONSHINE_DIR)
     return WhisperEngine()
@@ -707,6 +728,23 @@ IPC_PORT = 47821
 
 
 def autostart_cmd() -> str:
+    if sys.platform.startswith("linux"):
+        import posixpath
+        # Desktop Entry Exec quoting is not shell quoting. Percent introduces
+        # a field code, so literal percent signs must also be escaped.
+        def quote(value):
+            value = str(value).replace("%", "%%")
+            for character in ("\\", '"', "`", "$"):
+                value = value.replace(character, "\\" + character)
+            value = value.replace("\\", "\\\\")
+            return '"' + value + '"'
+        args = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            args.append(posixpath.join(APP_DIR, "flow.py"))
+            if os.environ.get("FLOW_STATE_INSTALLED") == "1":
+                args = ["/usr/bin/env", "FLOW_STATE_INSTALLED=1",
+                        "PYTHONPATH=" + posixpath.join(APP_DIR, "vendor"), *args]
+        return " ".join(quote(arg) for arg in args)
     pyw = os.path.join(BASE_DIR, ".venv", "Scripts", "pythonw.exe")
     return '"%s" "%s"' % (pyw, os.path.join(BASE_DIR, "flow.py"))
 
@@ -1013,7 +1051,8 @@ def write_keys(text: str) -> None:
             synthetic_keyboard = False
 
 
-def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None) -> None:
+def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None,
+                                   expected_payload: str | None = None) -> None:
     global _clipboard_restore_original, _clipboard_last_sequence
     time.sleep(1.2)
     with _clipboard_restore_lock:
@@ -1023,9 +1062,17 @@ def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None) ->
         original = _clipboard_restore_original
         _clipboard_restore_original = None
         _clipboard_last_sequence = None
-        if (inserted_sequence is not None
-                and current_sequence != inserted_sequence):
+        if (inserted_sequence is None
+                or current_sequence != inserted_sequence):
             return
+        if expected_payload is not None:
+            try:
+                current_payload = pyperclip.paste()
+            except Exception:
+                return
+            if (current_payload != expected_payload
+                    or clipboard_sequence() != current_sequence):
+                return
         if original is not None:
             for attempt in range(3):
                 try:
@@ -1037,21 +1084,37 @@ def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None) ->
                     else:
                         report_runtime_error("Clipboard restore", exc)
 
-
 def inject(text: str, trailing_space: bool = True) -> float:
     global _clipboard_restore_original, _clipboard_restore_token
     global _clipboard_last_sequence
+    observation_error = getattr(PLATFORM, "keyboard_error", lambda: None)()
+    if observation_error:
+        raise RuntimeError("Cannot safely deliver without keyboard monitoring: " + observation_error)
     # If the user is still holding the hotkey (or any modifier), a synthetic
     # Ctrl+V would turn into Ctrl+Win+V etc. and paste nowhere - wait for
     # their fingers to leave the keyboard first.
     wait_for_modifiers_released()
 
+    if PLATFORM.name == "linux-x11" and any(
+        PLATFORM.is_pressed(key) for key in ("ctrl", "windows", "alt", "shift")
+    ):
+        raise RuntimeError("Release modifier keys before Linux text delivery")
+
     if INJECTION == "type":
         write_keys(text + (" " if trailing_space else ""))
         return time.time()
     payload = text + (" " if trailing_space else "")
+    initial_sequence = None
+    if PLATFORM.name == "linux-x11":
+        initial_sequence = clipboard_sequence()
+        if initial_sequence is None:
+            write_keys(payload)
+            return time.time()
     restore = None
+    paste_error = None
     copy_failed = False
+    paste_ready = PLATFORM.name != "linux-x11"
+    inserted_sequence = None
     with _clipboard_restore_lock:
         if _clipboard_restore_original is not None:
             current_sequence = clipboard_sequence()
@@ -1065,34 +1128,59 @@ def inject(text: str, trailing_space: bool = True) -> float:
             try:
                 old = pyperclip.paste()
             except Exception:
-                pass  # clipboard held an image or was locked
-        try:
-            pyperclip.copy(payload)
-        except Exception:
-            copy_failed = True
+                copy_failed = PLATFORM.name == "linux-x11"
         if not copy_failed:
+            try:
+                pyperclip.copy(payload)
+            except Exception:
+                copy_failed = True
+        if not copy_failed and PLATFORM.name == "linux-x11":
+            # xclip serves the selection from a child process. It can return
+            # before X11 has changed owners, so an immediate Ctrl+V may paste
+            # the previous dictation. Track the owner as soon as it changes so
+            # the original clipboard is still restored if confirmation fails.
+            deadline = time.monotonic() + 0.25
+            while True:
+                current_sequence = clipboard_sequence()
+                if current_sequence is not None and current_sequence != initial_sequence:
+                    inserted_sequence = current_sequence
+                try:
+                    paste_ready = pyperclip.paste() == payload
+                except Exception:
+                    break
+                if paste_ready or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.005)
+        elif not copy_failed:
             inserted_sequence = clipboard_sequence()
-            send_keys("ctrl+v")
+        if not copy_failed:
+            if paste_ready:
+                try:
+                    send_keys("ctrl+v")
+                except Exception as exc:
+                    paste_error = exc
             inserted_at = time.time()
-            if old is not None:
+            if old is not None and inserted_sequence is not None:
                 if _clipboard_restore_original is None:
                     _clipboard_restore_original = old
                 _clipboard_restore_token += 1
                 _clipboard_last_sequence = inserted_sequence
                 token = _clipboard_restore_token
                 restore = lambda: _restore_clipboard_after_delay(
-                    token, inserted_sequence
+                    token, inserted_sequence,
+                    payload if PLATFORM.name == "linux-x11" else None,
                 )
-    if copy_failed:
-        write_keys(payload)
-        return time.time()
     if restore is not None:
         try:
             threading.Thread(target=restore, daemon=True).start()
         except RuntimeError:
             restore()
+    if copy_failed or not paste_ready:
+        write_keys(payload)
+        return time.time()
+    if paste_error is not None:
+        raise paste_error
     return inserted_at
-
 
 def remember_insertion(text: str, target: dict, trailing_space: bool) -> None:
     global last_insertion
@@ -1988,7 +2076,7 @@ class Overlay:
         # Per instance, not the class attribute, so the size is a setting the
         # Hub can change instead of an edit to this file.
         self.W, self.H = PILL_SIZES.get(PILL_SIZE, PILL_SIZES["medium"])
-        self.root = tk.Toplevel(master) if master is not None else tk.Tk()
+        self.root = PLATFORM.create_overlay_root(master)
         self.root.withdraw()
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
@@ -2008,7 +2096,8 @@ class Overlay:
         except tk.TclError:
             self.key = flow_pill.FALLBACK_KEY
         self.root.configure(bg=self.key)
-        self.canvas = tk.Canvas(self.root, width=self.W, height=self.H + 3,
+        canvas_type = getattr(self.root, "flow_canvas", tk.Canvas)
+        self.canvas = canvas_type(self.root, width=self.W, height=self.H + 3,
                                 bg=self.key, highlightthickness=0)
         self.canvas.pack()
         self.canvas.bind("<ButtonPress-1>", self._drag_start)
@@ -2064,20 +2153,21 @@ class Overlay:
     def _draw_pill(self):
         """The brand art at bar size, or the drawn pill if it is unavailable."""
         self._art_items = []
+        art_key = None if getattr(self.root, "native_alpha", False) else self.key
         if self.resting:
             # the badge alone, no pill around it - see flow_pill.rest_size
             image = flow_pill.build_rest_image(
                 min(self.cur_w, self.cur_h), self.theme, ASSETS_DIR,
-                key=self.key)
+                key=art_key)
         else:
             image = flow_pill.build_pill_image(self.cur_w, self.cur_h,
                                                self.theme, ASSETS_DIR,
-                                               key=self.key)
+                                               key=art_key)
         if image is not None:
             try:
                 from PIL import ImageTk
 
-                self._pill_photo = ImageTk.PhotoImage(image, master=self.root)
+                self._pill_photo = image if getattr(self.root, "native_alpha", False) else ImageTk.PhotoImage(image, master=self.root)
                 self._art_items.append(self.canvas.create_image(
                     0, 0, image=self._pill_photo, anchor="nw"))
             except (ImportError, tk.TclError):
@@ -2396,6 +2486,13 @@ class Overlay:
         self._set_waveform_visible(True)
 
     def _poll(self):
+        global runtime_ready, runtime_error, keyboard_generation
+        keyboard_error = getattr(PLATFORM, "keyboard_error", lambda: None)()
+        if runtime_ready and keyboard_error:
+            runtime_ready = False
+            runtime_error = "Keyboard monitoring failed: " + keyboard_error
+            keyboard_generation += 1
+            ui_events.put(("startup_error", runtime_error))
         try:
             while True:
                 state = ui_events.get_nowait()
@@ -2419,6 +2516,10 @@ class Overlay:
                         self._restyle(wave_style=text.get("wave_style"),
                                       theme=text.get("theme"),
                                       size=text.get("pill_size"))
+                    elif kind == "pill_position" and text in self._anchors():
+                        self.pos = text
+                        self._save_pos()
+                        self._place()
                     continue
                 if state == "quit":
                     if TRAY:

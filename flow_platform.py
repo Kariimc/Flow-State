@@ -6,7 +6,7 @@ Every call only one operating system can answer lives behind ``Platform``.
 operating system is a new subclass here rather than an edit spread across
 thirty call sites.
 
-Windows is the only implementation today. Its code was moved here unchanged:
+The Windows implementation was moved here unchanged:
 the same constants, the same order, the same swallowed exceptions. Behaviour on
 Windows must be identical to the version before this file existed.
 
@@ -32,6 +32,10 @@ class Platform:
     name = "unknown"
 
     # ---- windows and their identity
+
+    def create_overlay_root(self, master=None):
+        import tkinter as tk
+        return tk.Toplevel(master) if master is not None else tk.Tk()
 
     def active_window_handle(self) -> int:
         return 0
@@ -440,18 +444,18 @@ class LinuxX11Platform(Platform):
 
     Windows answers all of this through one library that is always present.
     X11 does not: window identity is python-xlib, synthetic keys are the XTEST
-    extension, global hotkeys are evdev and need the user in the `input` group,
+    extension, global hotkeys prefer XInput2 with readable evdev as a fallback,
     and reading a text field is AT-SPI2 and needs the accessibility bus running.
     Any of those can be missing on a perfectly working desktop.
 
-    So nothing is imported at module level and nothing raises when a piece is
-    absent. A missing piece leaves that call answering exactly what the base
-    class answers, which every caller already survives, and `missing` names it
-    so the Hub and the installer can tell the user which one to fix, rather
-    than the app half-working in silence.
+    Optional readers return an unavailable result. Required input and delivery
+    dependencies raise, so startup fails visibly or speech enters the retry
+    queue instead of being falsely reported delivered. `missing` also records
+    unavailable optional capabilities for diagnostics.
     """
 
     name = "linux-x11"
+    _accessibility_lock = threading.Lock()
 
     _ATOMS = (
         "_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST", "_NET_WM_PID", "_NET_WM_NAME",
@@ -467,13 +471,22 @@ class LinuxX11Platform(Platform):
         self._xtest = None
         self._hotkeys = []
         self._evdev_threads = []
+        self._input_monitor = None
         self._clipboard_seq = 0
-        self._clipboard_owner = None
+        self._clipboard_display = None
+        self._clipboard_lock = threading.Lock()
+        self._typing_lock = threading.Lock()
+        self._owned_keycodes = {}
+        self._typing_cleanup_registered = False
         self._player = None
         self._setup_display()
         self._setup_sound()
 
     # ---- wiring
+
+    def create_overlay_root(self, master=None):
+        from flow_linux_overlay import LinuxOverlayRoot
+        return LinuxOverlayRoot(master)
 
     def _setup_display(self):
         try:
@@ -505,6 +518,36 @@ class LinuxX11Platform(Platform):
         if not has_xtest:
             self.missing.append("the XTEST extension, for synthetic keys")
             self._xtest = None
+        self._setup_clipboard()
+
+    def _setup_clipboard(self):
+        """Listen to selection writes, including a new copy by the same owner."""
+        # On an X11 session the clipboard must be the X selection. Pyperclip
+        # otherwise chooses Windows when a Linux container shares a WSL kernel.
+        import pyperclip
+        pyperclip.set_clipboard("xclip")
+        connection = None
+        try:
+            from Xlib import display
+            from Xlib.ext import xfixes
+
+            connection = display.Display()
+            if not connection.has_extension("XFIXES"):
+                raise RuntimeError("XFIXES is unavailable")
+            connection.xfixes_query_version()
+            selection = connection.intern_atom("CLIPBOARD")
+            connection.xfixes_select_selection_input(
+                connection.screen().root, selection,
+                xfixes.XFixesSetSelectionOwnerNotifyMask
+                | xfixes.XFixesSelectionWindowDestroyNotifyMask
+                | xfixes.XFixesSelectionClientCloseNotifyMask,
+            )
+            connection.sync()
+            self._clipboard_display = connection
+        except Exception as exc:
+            if connection is not None:
+                connection.close()
+            self.missing.append("clipboard change monitoring unavailable: %s" % exc)
 
     def _setup_sound(self):
         import shutil
@@ -660,7 +703,12 @@ class LinuxX11Platform(Platform):
             self._display.sync()
         except Exception:
             return False
-        return self.active_window_handle() == int(hwnd)
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            if self.active_window_handle() == int(hwnd):
+                return True
+            time.sleep(0.01)
+        return False
 
     def window_dpi(self, hwnd: int) -> int | None:
         """Xft.dpi first, because it is what the user actually chose.
@@ -692,12 +740,25 @@ class LinuxX11Platform(Platform):
     # ---- the read-only field reader the accuracy watcher uses
 
     def focused_edit_snapshot(self) -> dict | None:
+        # AT-SPI initializes process-global native state. Concurrent first reads
+        # from overlapping correction workers can abort the entire interpreter.
+        with self._accessibility_lock:
+            return self._read_focused_edit_snapshot()
+
+    def _read_focused_edit_snapshot(self) -> dict | None:
         """AT-SPI2. Read only, and never a password field.
 
         The Windows version refuses anything carrying the password style. The
         equivalent here is the password state, and the same rule holds: if it
         cannot be shown NOT to be a password field, nothing is read.
         """
+        # libatspi can abort the process (not raise Python) without a session
+        # bus. A missing optional reader must never terminate dictation.
+        if not self._accessibility_bus_ready():
+            return None
+        window = self.active_window_handle()
+        if not window:
+            return None
         try:
             import pyatspi
         except ImportError:
@@ -710,6 +771,9 @@ class LinuxX11Platform(Platform):
         if focused is None:
             return None
         try:
+            # Passwords are an AT-SPI role, not a state. Refuse before queryText.
+            if focused.getRole() == pyatspi.ROLE_PASSWORD_TEXT:
+                return None
             states = focused.getState()
             for name in ("STATE_PASSWORD_TEXT", "STATE_PASSWORD"):
                 state = getattr(pyatspi, name, None)
@@ -718,17 +782,40 @@ class LinuxX11Platform(Platform):
             if not states.contains(pyatspi.STATE_EDITABLE):
                 return None
             text = focused.queryText()
+            if not 0 <= text.characterCount <= 60000:
+                return None
             body = text.getText(0, text.characterCount)
             caret = int(text.caretOffset)
+            start, end = (text.getSelection(0) if text.getNSelections()
+                          else (caret, caret))
+            # Object identity is stable across AT-SPI proxy refreshes and changes
+            # between fields in the same app. Zero silently joined two fields.
+            control = (focused.app.bus_name, focused.path)
+            if (self.active_window_handle() != window
+                    or not focused.getState().contains(pyatspi.STATE_FOCUSED)):
+                return None
         except Exception:
             return None
         return {
-            "window": self.active_window_handle(),
-            "control": 0,
+            "window": window,
+            "control": control,
             "text": body,
-            "selection_start": caret,
-            "selection_end": caret,
+            "selection_start": int(start),
+            "selection_end": int(end),
         }
+
+    @staticmethod
+    def _accessibility_bus_ready():
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            return False
+        try:
+            from gi.repository import Gio
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus",
+                          "GetAddress", None, None, Gio.DBusCallFlags.NONE, 500, None)
+            return True
+        except Exception:
+            return False
 
     @staticmethod
     def _focused_accessible(node, depth: int = 0):
@@ -739,6 +826,8 @@ class LinuxX11Platform(Platform):
         if depth > 12 or node is None:
             return None
         try:
+            if node.getRole() == pyatspi.ROLE_PASSWORD_TEXT:
+                return None
             if node.getState().contains(pyatspi.STATE_FOCUSED):
                 try:
                     node.queryText()
@@ -761,31 +850,19 @@ class LinuxX11Platform(Platform):
     # ---- clipboard
 
     def clipboard_sequence(self) -> int | None:
-        """X11 has no change counter, so one is kept honestly.
-
-        Windows hands out a number that rises whenever anyone writes to the
-        clipboard, and Clipboard Shield only restores the old value when that
-        number has not moved since its own paste. Here the OWNER of the
-        CLIPBOARD selection is asked instead: a different owner means somebody
-        else wrote, so the count moves. That is the same question.
-
-        When it cannot ask, it returns None rather than a number it does not
-        believe, and a None makes the Shield restore unconditionally, which is
-        exactly what Windows already does when its own call fails.
-        """
-        if self._display is None:
+        """Count XFixes selection notifications on a dedicated connection."""
+        if self._clipboard_display is None:
             return None
-        try:
-            owner = self._display.get_selection_owner(
-                self._display.intern_atom("CLIPBOARD")
-            )
-            current = int(getattr(owner, "id", 0) or 0)
-        except Exception:
-            return None
-        if current != self._clipboard_owner:
-            self._clipboard_owner = current
-            self._clipboard_seq += 1
-        return self._clipboard_seq
+        with self._clipboard_lock:
+            try:
+                self._clipboard_display.sync()
+                # Drain a fixed snapshot, so an external copy loop cannot hang us.
+                for _ in range(self._clipboard_display.pending_events()):
+                    self._clipboard_display.next_event()
+                    self._clipboard_seq += 1
+                return self._clipboard_seq
+            except Exception:
+                return None
 
     # ---- text injection
 
@@ -812,74 +889,111 @@ class LinuxX11Platform(Platform):
 
     def send_keys(self, combo: str) -> None:
         if self._xtest is None or self._display is None:
-            return
+            raise RuntimeError("X11 key delivery requires a display and XTEST")
         parts = [p.strip() for p in str(combo).split("+") if p.strip()]
         codes = [self._code(p) for p in parts]
         if not parts or not all(codes):
-            return
+            raise ValueError("Unmapped X11 shortcut: %s" % combo)
+        self._send_keycodes(codes)
+
+    def _send_keycodes(self, codes):
+        pressed = []
+        failure = None
         try:
             for code in codes:
+                pressed.append(code)
                 self._xtest.fake_input(self._display, self._X.KeyPress, code)
-            for code in reversed(codes):
-                self._xtest.fake_input(self._display, self._X.KeyRelease, code)
-            self._display.sync()
-        except Exception:
-            pass
+        except Exception as exc:
+            failure = exc
+        finally:
+            for code in reversed(pressed):
+                release_error = None
+                for attempt in range(2):
+                    try:
+                        self._xtest.fake_input(self._display, self._X.KeyRelease, code)
+                        release_error = None
+                        break
+                    except Exception as exc:
+                        release_error = exc
+                failure = failure or release_error
+            try:
+                self._display.sync()
+            except Exception as exc:
+                failure = failure or exc
+        if failure is not None:
+            raise failure
 
     def write_keys(self, text: str, delay: float) -> None:
-        """Type a string by borrowing one unused keycode per character.
+        """Keep borrowed Unicode keycodes stable until graceful process exit.
 
-        Each character is mapped onto a scratch keycode, pressed, and the map
-        put back. Sending the character's own keycode instead would type
-        whatever that key means on the user's layout, so a French keyboard
-        would deliver a different sentence than a British one. This types the
-        transcript, not the layout.
+        Remapping one scratch key after every character races slow clients:
+        they can look up the next character's map for the previous key event.
+        Refuse the whole payload if unused codes cannot hold its missing symbols.
         """
-        if self._xtest is None or self._display is None or not text:
+        if not text:
             return
-        spare = self._spare_keycode()
-        if not spare:
-            return
-        try:
-            original = list(self._display.get_keyboard_mapping(spare, 1)[0])
-        except Exception:
-            original = None
-        try:
-            for character in str(text):
-                keysym = self._XK.string_to_keysym("U%04X" % ord(character))
-                if not keysym:
-                    keysym = self._XK.string_to_keysym(character)
-                if not keysym:
-                    continue
-                self._display.change_keyboard_mapping(spare, [[keysym] * 4])
-                self._display.sync()
-                self._xtest.fake_input(self._display, self._X.KeyPress, spare)
-                self._xtest.fake_input(self._display, self._X.KeyRelease, spare)
-                self._display.sync()
-                if delay:
-                    time.sleep(delay)
-        except Exception:
-            pass
-        finally:
-            if original is not None:
-                try:
-                    self._display.change_keyboard_mapping(spare, [original])
-                    self._display.sync()
-                except Exception:
-                    pass
-
-    def _spare_keycode(self) -> int:
-        """A keycode nothing is bound to, so remapping it breaks no shortcut."""
-        try:
+        if self._xtest is None or self._display is None:
+            raise RuntimeError("X11 text delivery requires a display and XTEST")
+        if any(ord(c) < 32 or 127 <= ord(c) < 160
+               or 0xd800 <= ord(c) <= 0xdfff for c in str(text)):
+            raise ValueError("Text contains unsupported control characters")
+        symbols = [ord(c) if ord(c) < 256 else 0x01000000 | ord(c)
+                   for c in str(text)]
+        with self._typing_lock:
+            if self._root.query_pointer().mask & self._X.LockMask:
+                raise RuntimeError("Direct typing requires Caps Lock off; use paste")
             first = self._display.display.info.min_keycode
             count = self._display.display.info.max_keycode - first + 1
-            mapping = self._display.get_keyboard_mapping(first, count)
-        except Exception:
-            return 0
-        for offset, syms in enumerate(mapping):
-            if not any(syms):
-                return first + offset
-        return 0
+            mapping = [list(row) for row in self._display.get_keyboard_mapping(first, count)]
+            for code, (_, owned) in self._owned_keycodes.items():
+                if mapping[code - first] != owned:
+                    raise RuntimeError("Keyboard layout changed during Flow typing; use paste")
+            available = {}
+            spare = []
+            for offset, row in enumerate(mapping):
+                code = first + offset
+                if not any(row):
+                    spare.append(code)
+                for level, symbol in enumerate(row[:2]):
+                    if symbol:
+                        available.setdefault(symbol, (code, level))
+            missing = list(dict.fromkeys(s for s in symbols if s not in available))
+            if len(missing) > len(spare):
+                raise RuntimeError("Not enough unused X11 keycodes for this text; use paste")
+            shift = self._code("shift")
+            if not shift and any(available.get(s, (0, 0))[1] for s in symbols):
+                raise RuntimeError("No Shift key is mapped for text delivery")
+            for symbol, code in zip(missing, spare):
+                original = mapping[code - first]
+                self._display.change_keyboard_mapping(code, [[symbol] * len(original)])
+                self._display.sync()
+                owned = list(self._display.get_keyboard_mapping(code, 1)[0])
+                self._owned_keycodes[code] = (original, owned)
+                mapping[code - first] = owned
+                available[symbol] = (code, 0)
+                if not self._typing_cleanup_registered:
+                    import atexit
+                    atexit.register(self._restore_text_keycodes)
+                    self._typing_cleanup_registered = True
+            for symbol in symbols:
+                code, level = available[symbol]
+                if list(self._display.get_keyboard_mapping(code, 1)[0]) != mapping[code - first]:
+                    raise RuntimeError("Keyboard layout changed during Flow typing")
+                self._send_keycodes([shift, code] if level else [code])
+                if delay:
+                    time.sleep(delay)
+
+    def _restore_text_keycodes(self):
+        """Release only mappings still owned by Flow; preserve external edits."""
+        with self._typing_lock:
+            for code, (original, owned) in self._owned_keycodes.items():
+                try:
+                    if list(self._display.get_keyboard_mapping(code, 1)[0]) == owned:
+                        self._display.change_keyboard_mapping(code, [original])
+                        self._display.sync()
+                except Exception:
+                    pass  # X may already have closed during process shutdown.
+            self._owned_keycodes.clear()
 
     def is_pressed(self, key: str) -> bool:
         if self._display is None:
@@ -908,34 +1022,37 @@ class LinuxX11Platform(Platform):
         return evdev
 
     def add_hotkey(self, combo: str, callback):
-        """Global hotkeys through evdev, because an X11 grab is not global.
+        """Global hotkeys through XInput2, with readable evdev as fallback.
 
-        `XGrabKey` is lost the moment another client holds a grab, which is any
-        open menu, so a hotkey would silently stop working while a menu is up.
-        evdev reads the key device itself and keeps working. The cost is
-        membership of the `input` group, which the installer handles rather
-        than leaving to the user.
+        `XGrabKey` is lost while another client holds a grab, such as an open
+        menu. XInput2 keeps observing the X11 session without device-file
+        permission. If XInput2 is unavailable, evdev requires readable input
+        devices; registration fails visibly when neither route is available.
         """
         return self._register(combo, callback, "hotkey")
 
     def on_press_key(self, key: str, callback, suppress: bool = False):
+        if suppress:
+            raise RuntimeError("X11 single-key suppression is not available; use a modifier chord")
         return self._register(key, callback, "press")
 
     def on_release_key(self, key: str, callback, suppress: bool = False):
+        if suppress:
+            raise RuntimeError("X11 single-key suppression is not available; use a modifier chord")
         return self._register(key, callback, "release")
 
     def hook_keyboard(self, callback):
         return self._register(None, callback, "hook")
 
     def _register(self, combo, callback, kind):
-        if self._require_evdev() is None:
-            return None
+        if self._display is None or self._xtest is None:
+            raise RuntimeError("X11 dictation requires a display with XTEST")
         wanted = None
         if combo is not None:
             wanted = {p.strip().lower() for p in str(combo).split("+") if p.strip()}
         entry = {"combo": wanted, "callback": callback, "kind": kind}
-        self._hotkeys.append(entry)
         self._ensure_reader()
+        self._hotkeys.append(entry)
         return entry
 
     _EVDEV_NAMES = {
@@ -951,11 +1068,23 @@ class LinuxX11Platform(Platform):
         return cls._EVDEV_NAMES.get(raw, raw.replace("KEY_", "").lower())
 
     def _ensure_reader(self):
+        if self._input_monitor is not None:
+            if self._input_monitor.error:
+                raise RuntimeError("Linux keyboard observation failed: " + self._input_monitor.error)
+            return
+        from flow_linux_input import X11InputMonitor
+        try:
+            self._input_monitor = X11InputMonitor(self._fire)
+            import atexit
+            atexit.register(self._input_monitor.close)
+            return
+        except Exception as exc:
+            self.missing.append("XInput2 keyboard observation: " + str(exc))
         if self._evdev_threads:
             return
         evdev = self._require_evdev()
         if evdev is None:
-            return
+            raise RuntimeError("Linux keyboard observation requires XInput2 or readable evdev devices")
         try:
             devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
         except OSError as exc:
@@ -963,18 +1092,25 @@ class LinuxX11Platform(Platform):
                 "cannot read the keyboard devices (%s): add the user to the "
                 "`input` group" % exc
             )
-            return
+            raise RuntimeError("Cannot read Linux keyboard devices") from exc
         keyboards = [d for d in devices
                      if evdev.ecodes.EV_KEY in d.capabilities()]
         if not keyboards:
             self.missing.append("no readable keyboard device")
-            return
+            raise RuntimeError("No readable Linux keyboard device; input access is required")
         for device in keyboards:
             thread = threading.Thread(
                 target=self._read_device, args=(device, evdev), daemon=True
             )
             thread.start()
             self._evdev_threads.append(thread)
+
+    def keyboard_error(self):
+        if self._input_monitor is not None:
+            return self._input_monitor.error
+        if self._evdev_threads and not all(t.is_alive() for t in self._evdev_threads):
+            return "A Linux keyboard disconnected; restart Flow State to reconnect safely"
+        return None
 
     def _read_device(self, device, evdev):
         held = set()
@@ -1005,7 +1141,8 @@ class LinuxX11Platform(Platform):
                     callback(KeyEvent(name, value))
                 elif kind == "release" and value == 0 and name in combo:
                     callback(KeyEvent(name, value))
-                elif kind == "hotkey" and value == 1 and combo <= held:
+                elif (kind == "hotkey" and value == 1
+                      and name in combo and combo <= held):
                     callback()
             except Exception:
                 pass
@@ -1056,11 +1193,14 @@ class LinuxX11Platform(Platform):
 
         player, args = self._player
         try:
-            subprocess.Popen(
+            process = subprocess.Popen(
                 [player] + args + [path],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
+            # Reap the short-lived player without delaying the key handler.
+            threading.Thread(target=process.wait, daemon=True,
+                             name="flow-audio-reaper").start()
         except OSError:
             pass
 
@@ -1075,6 +1215,9 @@ class LinuxX11Platform(Platform):
         type so a compositor treats it as furniture rather than an application
         window.
         """
+        if getattr(root, "native_alpha", False):
+            root._passive()
+            return
         if self._display is None:
             return
         try:

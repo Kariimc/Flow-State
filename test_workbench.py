@@ -138,7 +138,7 @@ class EmbeddedPillTests(unittest.TestCase):
         """Without a master it owns the process root, which cannot be put
         next to the Hub - a second `tk.Tk()` is a second interpreter."""
         overlay = self.pill()
-        self.assertIsInstance(overlay.root, tk.Toplevel)
+        self.assertIsInstance(getattr(overlay.root, "controller", overlay.root), tk.Toplevel)
         self.assertIs(overlay.root.master, self.root)
 
     def test_resting_follows_REST_SCALE_and_is_reversible(self):
@@ -208,7 +208,7 @@ class EmbeddedPillTests(unittest.TestCase):
         self.root.update_idletasks()
 
         self.assertIsNotNone(panel.overlay, "the panel built no pill")
-        self.assertIsInstance(panel.overlay.root, tk.Toplevel)
+        self.assertIsInstance(getattr(panel.overlay.root, "controller", panel.overlay.root), tk.Toplevel)
         full = (panel.overlay.cur_w, panel.overlay.cur_h)
 
         panel.rest_var.set("rested (the F)")
