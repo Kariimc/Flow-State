@@ -2,14 +2,14 @@
 
 ## Current recovery, 2026-09-17
 
-`codex/linux-x11-recovery` completes the tested Ubuntu 24.04 amd64 X11 preview.
-Read the current section of `PROGRESS.md` for the exact proof. The preview now
+`codex/linux-x11-recovery` contains the committed Ubuntu 24.04 amd64 X11 preview.
+Read the current section of `PROGRESS.md` for the exact evidence. The preview
 includes XInput2 hotkeys with an evdev fallback, ownership-safe clipboard
 recovery, Unicode paste and type delivery, AT-SPI password exclusion, XDG
 startup, PulseAudio cues, a native transparent click-through pill, and an
 offline `.deb` with bundled speech and VAD models.
 
-Final Windows suite: 262 tests in 23.848 seconds, OK with 44 deliberate desktop
+Final Windows suite: 262 tests in 14.534 seconds, OK with 44 deliberate desktop
 or platform skips. Final native X11 suite: 40 tests in 10.498 seconds, OK.
 Independent code review passed after reproducing and closing both clipboard
 races. Independent video review passed the real moving Ubuntu overlay for
@@ -17,9 +17,10 @@ transparency, clipping, stability and waveform motion. Package install, upgrade
 and removal preserve user data and remove generated package bytecode.
 
 README contains the supported system, compositor requirement, package commands
-and direct-typing limits. This is X11 preview clearance only. Wayland and later
-engine work remain in `PLAN.md`. The branch may be pushed and PR #21 marked
-ready; merging to main still needs Kariim's fresh approval.
+and direct-typing limits. This is X11 preview evidence only. Phase 2 remains
+open under `PLAN.md` until all ten reliability features have item-by-item proof
+on a real Linux desktop and the throwaway-machine-first receipt is recorded.
+Do not start Phase 3 or call Phase 2 finished before that gate closes.
 ## Historical implementation notes
 
 A local, offline voice-dictation app for Windows in the spirit of Wispr Flow.
@@ -36,17 +37,19 @@ Appearance setting, the badge carries a holofoil F and an obsidian crystal with
 a red ring while the microphone is open, the Hub is retuned with a redrawn icon
 family, and `assets/build_assets.py` no longer leaves export checkerboard in
 `pill-light.png` / `pill-dark.png` / `flow-icon.png` or bites chunks out of
-`waveform.png`. 226 tests pass, including 27 native Tk Hub tests, 30
-`test_flow_pill.py` tests, 25 platform-layer tests, 5 focus tests and 4
-installer tests; all twenty Python, test, benchmark, tool and packaging files
-compile.
+`waveform.png`. At this pre-X11 checkpoint, 226 tests passed, including 27
+native Tk Hub tests, 30 `test_flow_pill.py` tests, 25 platform-layer tests, 5
+focus tests and 4 installer tests; all twenty Python, test, benchmark, tool and
+packaging files compiled. The current branch runs 262 tests; use the current
+recovery section above for today's count.
 
 Verified off Windows under Xvfb by photographing the real `Overlay` and the
 real Hub in both themes across all six styles, plus the resting pill and the
-rounded cards. **Historical note, superseded by PROGRESS.md's September 3 native proof:** the first Windows launch was still owed: layered-window
-transparency (`-transparentcolor`) and `WS_EX_NOACTIVATE` cannot be exercised
-elsewhere, and one Hub test (the Win32 edit-control snapshot) can only pass
-there. Merged on Kariim's explicit approval ahead of that run.
+rounded cards. **Historical checkpoint, now closed:** the first Windows launch
+had not happened yet. It has since happened, and `test_flow_focus.py` proves
+`WS_EX_NOACTIVATE` with a real second window. The remaining Windows pill check
+is the light-desktop transparency case, all six styles, live restyling without
+restart, and idle shrink/wake behaviour.
 
 The accuracy-lab scratch artifacts that were committed here on 2026-07-18
 (`accuracy-native-smoke.png`, `flow-state-accuracy-lab-preview.html`,
@@ -194,7 +197,7 @@ VAD-auto-stop can't both transcribe the same recording.
 | Focus/typing guards and delivery | `protect_delivery`, `deliver_text` |
 | Clipboard Shield, scoped undo/redo | `inject`, `undo_last_insertion`, `redo_last_insertion` |
 | Floating pill: brand art, panel geometry, waveform styles | `flow_pill.py` |
-| Floating pill size (four named sizes) | `flow.PILL_SIZES`, `PILL_SIZE` |
+| Floating pill size (three named sizes) | `flow.PILL_SIZES`, `PILL_SIZE` |
 | Waveform overlay (state, animation, drag, fade) | `Overlay` |
 | Hub pages and controls | `flow_hub.Hub` |
 | Sidebar icon family | `flow_hub.Hub._nav_icon` |
@@ -245,8 +248,8 @@ INK       #26231d   PAPER    #f8f5ee   HAIRLINE #e3dccb
 VERMILION #c8371e   AMBER    #e8912a   TEAL     #1f7f93
 ```
 
-**The pill** is a 125×18 bar built from the shipped brand art, not a redraw of
-it. `flow_pill.build_pill_image()` rebuilds `assets/pill-light.png` /
+**The pill** floors at 150×23 and is built from the shipped brand art, not a
+redraw of it. `flow_pill.build_pill_image()` rebuilds `assets/pill-light.png` /
 `pill-dark.png` at bar size in three parts — the left cap with the F badge and
 the right cap keep the art's own proportions, and the flat middle between them
 is stretched from one clean column — so the caps stay circular and the bezel an
@@ -375,8 +378,8 @@ icons as a fallback. The `.ico` files stay generated (gitignored) under
 
 **Overlay pill** (`Overlay` + `flow_pill`): the pill *body* is now the shipped
 `assets/pill-*.png` art, rebuilt at bar size; the waveform on top of it is
-still live and voice-reactive, animated per frame. The art is never used as a
-flat 125×18 bitmap — squashing a 2.7:1 stadium into a 7:1 bar, or letting its
+still live and voice-reactive, animated per frame. The art is never used as one
+flat bitmap — squashing a 2.7:1 stadium into a long bar, or letting its
 painted curves sit under the live ones, is what kept it out of the overlay
 before. Three-slicing plus a flattened panel solves both (see **The pill**).
 
@@ -424,8 +427,9 @@ real Tk window calls `test_quiet.demand_screen()` first, which skips unless the
 machine is one nobody is sitting at: `FLOW_TESTS_MAY_USE_THE_SCREEN=1` in the
 environment, or a Linux box pointed at Xvfb. On Windows a Tk window lands on
 his desktop, in front of what he is doing, and can take his keyboard; he said
-to stop it, and a guard is worth more than a promise to remember. So the plain
-run below is 221 tests in ~28 seconds with 34 skipped, and those 34 run in full
+to stop it, and a guard is worth more than a promise to remember. The verified
+2026-09-28 plain run is 262 tests in 14.534 seconds with 44 skipped; those
+checks run in full
 on the throwaway Linux box, which is where the standing rule says they belong.
 
 Run it from the repository root:
@@ -455,8 +459,10 @@ Runtime/UI changes also need the focused real checks below:
 
 The approved Hub roadmap, ten reliability differentiators, and Accuracy
 Learning are shipped. Accuracy observations remain pending until explicit
-approval. Candidate-engine comparison is the next evidence step, but it stays
-blocked until History contains 12 corrected entries with saved audio.
+approval. The next evidence step is closing Phase 2's proof gate. Candidate
+engine comparison is Phase 5 and stays blocked until History contains 12
+corrected entries with saved audio; it currently has 0 eligible entries (3
+audio rows, none corrected).
 
 Future ideas require a new decision rather than silent implementation:
 
@@ -486,7 +492,9 @@ Committed:
   screen Kariim is using. See §7.
 - `test_flow_features.py`, `test_flow_hub.py`, `test_flow_runtime.py`,
   `test_flow_pill.py`, `test_flow_platform.py`, `test_flow_focus.py`,
-  `test_shot.py`, `test_workbench.py`, `test_installer.py` — 226 tests.
+  `test_shot.py`, `test_workbench.py`, `test_installer.py`, plus the Linux
+  input, overlay, desktop, audio, install and safety modules — 262 tests in the
+  verified 2026-09-28 Windows run, with 44 deliberate skips.
 - `benchmark_flow.py`, `native_delivery_benchmark.py` — repeatable performance probes.
 - `tools/workbench/` — the layout workbench: a control panel that opens beside
   the real `flow_hub.Hub`, rebuilt as you move a slider, with **Apply to

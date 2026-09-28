@@ -1,15 +1,15 @@
 # Flow State - Progress
 
-## Resume: X11 preview complete, awaiting PR release gate, 2026-09-17
+## Resume: Phase 2 implementation committed; proof gate still open, 2026-09-28
 
-Work remains isolated on `codex/linux-x11-recovery` in
+The Phase 2 code is committed on `codex/linux-x11-recovery` in
 `C:/Users/Kariim/Dev/flow-state-x11-recovery`; main is unchanged. The Ubuntu
-24.04 amd64 X11 preview now covers XInput2 hotkeys with an evdev fallback,
+24.04 amd64 X11 preview covers XInput2 hotkeys with an evdev fallback,
 exact Unicode paste and type delivery, ownership-safe clipboard restoration,
 modifier and focus guards, AT-SPI password exclusion, XDG startup, PulseAudio
 cues, the ARGB click-through pill and an offline `.deb` package.
 
-Final Windows regression proof: `Ran 262 tests in 23.848s`, `OK (skipped=44)`.
+Final Windows regression proof: `Ran 262 tests in 14.534s`, `OK (skipped=44)`.
 Final native Ubuntu X11 proof: `Ran 40 tests in 10.498s`, `OK`, including a
 real GTK editor, click-through transparency, XInput2 events and the clipboard
 confirmation-failure recovery. The focused clipboard guard was first proved red
@@ -25,11 +25,15 @@ data. An independent vision check watched the slowed native motion capture and
 returned PASS for transparency, clipping, stability and waveform motion. Evidence
 is under `Documents/system-audit-2026-09-06/flow-state-pr21/`.
 
-Remaining scope starts at Phase 3: Wayland desktop helpers and later engine or
-competitive upgrades. The current package is explicitly an X11 preview, not a
-Linux-wide parity claim. Next action: clear independent code review, push the
-branch, mark PR #21 ready, and ask Kariim for the repository-required fresh merge
-approval.
+These results do not close Phase 2 under `PLAN.md`. The plan still lacks an
+item-by-item record showing all ten reliability features on a real Linux
+desktop and a dated receipt proving the work ran on a throwaway machine first.
+Phase 3 must not start until that proof is recorded. The current package is an
+X11 preview, not a Linux-wide parity claim.
+
+Next action: finish the Phase 2 proof inventory in `PLAN.md`. Reuse the recorded
+suite and real-editor results above, run only the missing proof on a throwaway
+Linux desktop, then obtain independent review before any PR release step.
 Gotchas proved this session:
 - Per-character scratch-key remapping corrupted Unicode under full-suite load.
   Keep distinct mappings for missing symbols until shutdown, verify ownership,
@@ -49,8 +53,12 @@ Gotchas proved this session:
 ## Historical shipped state (2026-09-03)
 
 **Updated:** 2026-09-03
-**Last verified:** Shipped on `main`. Phases 0 and 1 of `PLAN.md` are done and pushed. Phase 1 put every call only one operating system can answer behind one interface in `flow_platform.py`; `flow.py` and `flow_hub.py` no longer contain the words `ctypes`, `windll`, `winsound`, `winreg`, `wintypes` or `keyboard.` at all, and 26 sites left `flow.py` with 2 leaving `flow_hub.py`. The floating pill is the brand art rebuilt at bar size with six selectable waveform styles, a holofoil F, an obsidian crystal, a red ring while the microphone is open, and a resting state that shrinks to the F; the Hub is retuned with a redrawn icon family and rounded section cards. The pill's clearance is Kariim's own `WAVE_PAD = 0.05` and its size floors at his own 150 by 23 (`flow.PILL_FLOOR`). **226 tests pass** on this machine in one 159.6-second process, including 27 native Tk Hub tests, 30 `test_flow_pill.py` tests, 25 platform-layer tests and 4 installer tests; all nineteen Python, test, benchmark, tool and packaging files compile. The installer is built and was run for real into a throwaway home folder: 1131 files installed, the installed program's own 15 checks all pass, and removal takes the listing, the shortcuts and the folder. **Nothing is owed on the pill any more.** Transparency was confirmed by Gemini on his real desktop, and focus is now proven by `test_flow_focus.py`, which reads `WS_EX_NOACTIVATE` back off the live window and then types real keys into another window while the pill is up.
-**Documentation audit:** README, HANDOFF, and CONTINUE describe the five production modules, the 226-test suite, the six waveform styles, the three pill sizes, the installer, and the three asset-keying routes in `assets/build_assets.py`.
+**Last verified:** Shipped on `main`. Phases 0 and 1 of `PLAN.md` are done and pushed. Phase 1 put every call only one operating system can answer behind one interface in `flow_platform.py`; `flow.py` and `flow_hub.py` no longer contain the words `ctypes`, `windll`, `winsound`, `winreg`, `wintypes` or `keyboard.` at all, and 26 sites left `flow.py` with 2 leaving `flow_hub.py`. The floating pill is the brand art rebuilt at bar size with six selectable waveform styles, a holofoil F, an obsidian crystal, a red ring while the microphone is open, and a resting state that shrinks to the F; the Hub is retuned with a redrawn icon family and rounded section cards. The pill's clearance is Kariim's own `WAVE_PAD = 0.05` and its size floors at his own 150 by 23 (`flow.PILL_FLOOR`). At this checkpoint **226 tests passed** in one 159.6-second process, including 27 native Tk Hub tests, 30 `test_flow_pill.py` tests, 25 platform-layer tests and 4 installer tests; all nineteen Python, test, benchmark, tool and packaging files compiled. The current branch now runs 262 tests; see the resume block above. The installer was built and run for real into a throwaway home folder: 1131 files installed, the installed program's own 15 checks all passed, and removal took the listing, the shortcuts and the folder. The first Windows launch has happened and focus is proven by `test_flow_focus.py`, which reads `WS_EX_NOACTIVATE` back off the live window and then types real keys into another window while the pill is up. The light-desktop and all-style visual sweep remains open below.
+**Documentation audit:** At this 2026-09-03 checkpoint, README, HANDOFF, and
+CONTINUE described the five production modules, the then-current 226-test
+suite, six waveform styles, three pill sizes, the installer, and the three
+asset-keying routes in `assets/build_assets.py`. The current branch and current
+docs use the verified 262-test count recorded above.
 
 ## Where We Are
 
@@ -182,27 +190,50 @@ learned corrections independently of History.
 
 ## Do Next
 
-**Phase 2 of `PLAN.md`, in a fresh session.** Linux on X11: the first subclass
-of `flow_platform.Platform`. Read `PLAN.md` in full first; the three decisions
-in it are binding, and the proof for Phases 0 and 1 is recorded there. Nothing
-runs on Kariim's machine until it has run on a throwaway box first.
+**Close Phase 2's proof gate.** The X11 code is committed, but Phase 2 is not
+finished under `PLAN.md`. Record the existing Linux suite and real-editor
+benchmark there, then produce the missing item-by-item real-desktop proof for
+all ten reliability features and the throwaway-machine-first receipt. Phase 3
+must not start before that is complete.
 
-Still owed, and older than Phase 0:
+The first Windows launch has happened. The remaining pill check is narrower:
 
-Launch the merged build on Windows. That run is the outstanding verification,
-not a formality: it is the only place the pill's transparency key is honoured
-(the rebuilt art is composited onto `#ff00ff` with a hard 1-bit cut, which only
-Windows layered windows cut out) and the only place `WS_EX_NOACTIVATE` can be
-shown not to steal focus. While it is up, step through all six waveform styles
-in Appearance, confirm saving restyles the live pill without a restart, and
-leave it idle past `IDLE_FADE` to watch it shrink to the F and wake again.
+- confirm there is no pink square over a genuinely light desktop;
+- exercise all six waveform styles;
+- prove a style change applies without restarting; and
+- prove the pill shrinks when idle and wakes back up.
+
+`test_flow_focus.py` already proves the pill never takes the keyboard. On
+Windows, the ordinary suite deliberately skips window-opening checks unless
+`FLOW_TESTS_MAY_USE_THE_SCREEN=1`; that protects Kariim's screen but means the
+Windows-only transparency and focus behaviour is not rechecked in normal runs.
 
 Note that `IDLE_FADE` and `THEME` are in `TWEAKABLE`, so an existing
 `settings.json` overrides the new defaults; set them from the Hub rather than
 expecting the shipped values.
 
-After that, collect corrected labels for 12 History entries that have saved
-audio before downloading or ranking any candidate engine.
+Also open now: `native_delivery_benchmark.py` still fails intermittently with
+"Notepad saved different text". The fault is in the benchmark harness and has
+been open since Phase 1.
+
+Later approved phases are not started: Phase 3 Wayland parity on GNOME and KDE;
+Phase 4 Linux installer and real Linux speed numbers; Phase 5 Parakeet versus
+Moonshine on Kariim's corrected recordings; Phase 6 the Iris Xe local brain;
+Phase 7 replacing the nine selected-text keyword rules and app-name style
+table; and Phase 8 partial words in the pill while he speaks. Speaker
+separation has never been built. Capturing the computer's own sound still
+depends on Windows exposing Stereo Mix.
+
+Phase 5 is blocked on data: it requires 12 corrected History entries with saved
+audio and currently has 0 eligible entries (3 audio rows, none corrected). The
+upgraded Hub icons wait on Kariim's earlier
+"worry about that later" direction; first find what he saw and whether it was
+saved before drawing anything. Same-machine rival app testing happens only if
+he chooses it. The prepared accuracy notes also wait for his approval.
+
+Disk remains a release risk: C had under 4 GiB free when checked on 2026-09-28,
+and the Phase 5 and Phase 6 models need about 2 GB between them. Recheck live
+free space before either model phase because this number changes quickly.
 
 ## Don't Forget
 

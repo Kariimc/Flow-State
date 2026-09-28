@@ -115,12 +115,10 @@ could be older than the source with no way to say so. That page was deleted on
 the live modules that drew the window and writes them straight back into the
 source. There is nothing that can go stale, so there is nothing to stamp.
 
-**Still open, deliberately:** the first Windows launch of the pill is still
-owed. Layered-window transparency and `WS_EX_NOACTIVATE` cannot be proven by
-the suite or by a screenshot, only by running it. Check: launch it and watch
-the pill against a light desktop for a magenta square, then type into another
-window while it is up and confirm focus does not move. That is unchanged by
-this phase and belongs to Kariim's own next launch.
+**Updated 2026-09-28:** the first Windows launch happened. Focus is now proven
+by `test_flow_focus.py` with a real second window. Still open: the light-desktop
+transparency case, all six waveform styles, live restyling without restart,
+and idle shrink/wake behaviour.
 
 ---
 
@@ -193,9 +191,9 @@ measuring tool's window handling is a different job.
 
 ---
 
-## Phase 2 — Linux, X11, full build
+## Phase 2 — Linux, X11, full build — IMPLEMENTATION COMMITTED, PROOF OPEN
 
-**2026-09-17 recovery: complete on the isolated X11 bench.** The branch now
+**2026-09-17 recovery:** the branch implementation is committed. It
 covers XInput2 hotkeys with an evdev fallback, ownership-safe clipboard delivery,
 ARGB click-through overlay, PulseAudio cues, AT-SPI field safety, XDG startup,
 real-editor delivery and the ten reliability paths. Current proof and measured
@@ -214,9 +212,29 @@ limits are recorded in `PROGRESS.md`.
 exercised on a real desktop, and a delivery benchmark against a real editor.
 Nothing runs on Kariim's machine until it has run on a throwaway box first.
 
+### Phase 2 proof status — OPEN, 2026-09-28
+
+Recorded evidence, now copied into the plan instead of left only in handoff
+notes:
+
+- native Ubuntu X11 suite: 40 tests in 10.498 seconds, `OK`;
+- real GTK editor: 10 saved-audio rounds delivered exact text, median
+  stop-to-insert 2006.5 ms and p95 3568.6 ms; and
+- current Windows regression: 262 tests in 14.534 seconds, `OK (skipped=44)`.
+
+Still missing before this phase counts as done:
+
+- an item-by-item record showing all ten reliability features working on a real
+  Linux desktop; and
+- a dated receipt showing the work ran on a throwaway machine before anything
+  ran on Kariim's machine.
+
+Phase 3 must not start until both missing records exist and the completed proof
+has independent review.
+
 ---
 
-## Phase 3 — Linux, Wayland, full parity
+## Phase 3 — Linux, Wayland, full parity — NOT STARTED
 
 Wayland blocks synthetic input and window identity by design. Full parity means
 one helper per desktop:
@@ -235,10 +253,11 @@ reached is named in the README with what exactly is missing.
 
 ---
 
-## Phase 4 — Linux proof and packaging
+## Phase 4 — Linux proof and packaging — NOT STARTED
 
-**2026-09-17 completed early for the Ubuntu 24.04 amd64 X11 preview.** The
-Wayland work in Phase 3 remains separate.
+The X11 preview branch contains an early `.deb` and real-editor measurements.
+Those preview artifacts do not start or complete this phase. Phase 4 still
+requires the plan's Linux-wide installer and final speed proof after Phase 3.
 
 - A Linux delivery benchmark equivalent to the guarded Notepad probe: a uniquely
   named temporary document, insertion through the production path, exact payload
@@ -250,7 +269,7 @@ Wayland work in Phase 3 remains separate.
 
 ---
 
-## Phase 5 — The speech engine
+## Phase 5 — The speech engine — NOT STARTED, BLOCKED ON DATA
 
 - Bring in Parakeet TDT 0.6B v3 int8 through the existing sherpa-onnx path.
 - Measure it against Moonshine Base on Kariim's own corrected recordings, not on
@@ -262,9 +281,12 @@ Wayland work in Phase 3 remains separate.
 
 **Proof to record:** the side-by-side numbers, and the decision either way.
 
+Data gate: 12 corrected History entries with saved audio are required; 0
+eligible entries exist (3 audio rows, none corrected).
+
 ---
 
-## Phase 6 — The local brain
+## Phase 6 — The local brain — NOT STARTED
 
 - A small model (roughly 1 GB) running through OpenVINO on the Iris Xe.
 - Fenced: it wakes only on an explicit request. It is never in the plain
@@ -276,7 +298,7 @@ fence holds. Brain latency measured separately.
 
 ---
 
-## Phase 7 — Real command mode and real context
+## Phase 7 — Real command mode and real context — NOT STARTED
 
 - Replace the nine keyword rules in `transform_selected_text` with the brain.
   Anything Kariim can say, it can do. It must still refuse safely rather than
@@ -290,7 +312,7 @@ verified against the selection it was given.
 
 ---
 
-## Phase 8 — Words while you speak
+## Phase 8 — Words while you speak — NOT STARTED
 
 - Partial text in the pill as the sentence forms; final text still delivered
   once, through the same guarded path.
@@ -298,6 +320,12 @@ verified against the selection it was given.
 
 **Proof to record:** stop-to-insert unchanged, and the partial path proven
 unable to reach the target window.
+
+Not part of a completed phase: speaker separation has never been built, and
+computer-audio recording still depends on Windows exposing Stereo Mix. C had
+under 4 GiB free when checked on 2026-09-28; Phase 5 and Phase 6 need about 2
+GB of models between them, so live free space must be rechecked before either
+starts.
 
 ---
 
