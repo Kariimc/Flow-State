@@ -9,7 +9,8 @@ The reliability bundle and waveform text fix are on `main`. The app is split
 across `flow.py` (runtime), `flow_features.py` (durable data and text features),
 `flow_pill.py` (pill art and waveform styles), `flow_hub.py` (Hub UI), and
 `flow_platform.py` (every call only one operating system can answer). The
-verified suite contains 226 tests, including 27 native Tk page/button tests, 25 platform-layer tests, 5 focus tests and 4 installer tests. `PROGRESS.md` is the live source of truth for the
+current Windows run contains 262 tests and passes with 44 deliberate desktop
+or platform skips. `PROGRESS.md` is the live source of truth for the
 exact commit, measurements, and current next action.
 
 ## Set Up Another Windows PC
@@ -66,10 +67,12 @@ newer `data/` folder blindly.
 
 ## Current Next Action
 
-Phase 2 of `PLAN.md`, in a fresh session: Linux on X11. Read `PLAN.md` in full
-first. Phases 0 and 1 are done and their proof is recorded there. Phase 2 is
-the first subclass of `flow_platform.Platform`; nothing runs on Kariim's
-machine until it has run on a throwaway box first.
+Close Phase 2's proof gate. The Linux X11 implementation is committed, and the
+current record includes a 40-test native Linux run plus a real-editor speed
+benchmark. Phase 2 is still open because `PLAN.md` does not yet contain an
+item-by-item real-desktop result for all ten reliability features or a dated
+throwaway-machine-first receipt. Phase 3 must not start until those are written
+down and independently reviewed.
 
 No repository work remains from the ten-feature reliability bundle. Do not
 install competitor desktop apps unless Kariim explicitly chooses a same-machine
