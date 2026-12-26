@@ -850,7 +850,7 @@ class DeliveryTests(unittest.TestCase):
             result = flow.deliver_text("Deliver me", target=target)
 
         self.assertEqual(result, {"id": "saved"})
-        inject.assert_called_once_with("Deliver me", trailing_space=True)
+        inject.assert_called_once_with("Deliver me", trailing_space=True, live_target=target)
         queue.add.assert_not_called()
 
     def test_typing_collision_holds_text_before_injection(self):
@@ -1207,6 +1207,7 @@ class RecoveryRuntimeTests(unittest.TestCase):
         vad.flush.side_effect = RuntimeError("vad failed")
         flow.recovery_failed = False
         with (
+            mock.patch.object(flow, "seg_queue") as segments,
             mock.patch.object(flow, "create_vad", return_value=vad),
             mock.patch.object(
                 flow.vad_queue,
@@ -1217,6 +1218,12 @@ class RecoveryRuntimeTests(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             flow.vad_worker()
+        event.set.assert_not_called()
+        segments.put.assert_called_once_with(("end", event))
+        with (mock.patch.object(flow.seg_queue, "get",
+                                side_effect=[segments.put.call_args.args[0], KeyboardInterrupt]),
+              self.assertRaises(KeyboardInterrupt)):
+            flow.transcriber_worker()
         event.set.assert_called_once_with()
         report.assert_called_once()
         self.assertTrue(flow.recovery_failed)
@@ -1500,7 +1507,11 @@ class RecoveryRuntimeTests(unittest.TestCase):
             list(flow.continuous_audio),
         )
         event = mock.Mock()
-        event.wait.side_effect = lambda timeout: self.assertTrue(flow.continuous_mode)
+        def finish_flush(timeout):
+            self.assertTrue(flow.continuous_mode)
+            return True
+
+        event.wait.side_effect = finish_flush
         try:
             flow.recording = True
             flow.continuous_mode = True

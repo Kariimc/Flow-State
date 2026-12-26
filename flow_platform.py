@@ -24,6 +24,7 @@ import time
 
 
 EMPTY_WINDOW = {"hwnd": 0, "process": "", "title": ""}
+HOLD_THRESHOLD = 0.5  # Decide a shared shortcut and a walkie-talkie hold together.
 
 
 class Platform:
@@ -470,6 +471,10 @@ class LinuxX11Platform(Platform):
         self._atom = {}
         self._xtest = None
         self._hotkeys = []
+        self._hotkey_lock = threading.Lock()
+        self._pending_hotkey = None
+        self._held_prefix = None
+        self.hotkey_pressed_at = None
         self._evdev_threads = []
         self._input_monitor = None
         self._clipboard_seq = 0
@@ -1130,7 +1135,47 @@ class LinuxX11Platform(Platform):
         except OSError:
             pass
 
+    def _defer_hotkey(self, combo, callback):
+        # Ctrl+Win can be a tap, a hold, or the start of a longer shortcut.
+        # Wait within the audio pre-roll. A quick release commits the tap.
+        pressed_at = time.time()
+
+        def fire():
+            with self._hotkey_lock:
+                if self._pending_hotkey is not pending:
+                    return
+                self._held_prefix = combo
+                self.hotkey_pressed_at = pressed_at
+                try:
+                    callback()
+                except Exception:
+                    pass  # Keep the reader alive just like other key callbacks.
+                finally:
+                    self.hotkey_pressed_at = None
+                    self._pending_hotkey = None
+
+        timer = threading.Timer(HOLD_THRESHOLD, fire)
+        timer.daemon = True
+        pending = (combo, timer, fire, pressed_at)
+        self._pending_hotkey = pending
+        timer.start()
+
     def _fire(self, name, held, value):
+        # Decide from the input time, before a tap callback can spend time starting up.
+        now = time.time()
+        pending = getattr(self, "_pending_hotkey", None)
+        if pending and value in (0, 1):
+            combo, timer, fire, pressed_at = pending
+            timer.cancel()
+            if (value == 0 and name in combo) or now - pressed_at >= HOLD_THRESHOLD:
+                fire()
+            else:
+                with self._hotkey_lock:
+                    if self._pending_hotkey is pending:
+                        self._pending_hotkey = None
+        prefix = getattr(self, "_held_prefix", None)
+        if prefix and value == 0 and name in prefix:
+            self._held_prefix = None
         for entry in list(self._hotkeys):
             kind, combo = entry["kind"], entry["combo"]
             callback = entry["callback"]
@@ -1140,10 +1185,15 @@ class LinuxX11Platform(Platform):
                 elif kind == "press" and value == 1 and name in combo:
                     callback(KeyEvent(name, value))
                 elif kind == "release" and value == 0 and name in combo:
-                    callback(KeyEvent(name, value))
+                    callback(KeyEvent(name, value, released_at=now))
                 elif (kind == "hotkey" and value == 1
-                      and name in combo and combo <= held):
-                    callback()
+                      and name in combo and combo == held
+                      and not (prefix and prefix < combo)):
+                    if any(other["kind"] == "hotkey" and combo < other["combo"]
+                           for other in self._hotkeys):
+                        self._defer_hotkey(combo, callback)
+                    else:
+                        callback()
             except Exception:
                 pass
 
@@ -1248,13 +1298,14 @@ class LinuxX11Platform(Platform):
 
 
 class KeyEvent:
-    """What a key callback receives: the one field flow.py reads, and no more."""
+    """Key transition and optional release time before callback work."""
 
-    __slots__ = ("name", "event_type")
+    __slots__ = ("name", "event_type", "released_at")
 
-    def __init__(self, name, value):
+    def __init__(self, name, value, released_at=None):
         self.name = name
         self.event_type = "down" if value else "up"
+        self.released_at = released_at
 
 
 def detect(platform_name: str | None = None) -> Platform:

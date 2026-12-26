@@ -1,6 +1,33 @@
 # Flow State - Progress
 
-## Resume: X11 preview complete, awaiting PR release gate, 2026-09-17
+## Resume here, 2026-12-26 UTC
+
+On `codex/flow-release-repairs`, based on main `0e6daa0`, all six release
+repairs and follow-up timing fixes passed 25 focused and 230 total selected
+tests. Independent static review passed. See the [release report](wargames/release-repairs.md)
+for separate capture, detector, recognition and simulated insertion data.
+The final partial detector block is preserved and the WAV save overlaps
+final recognition. No engine, threshold or segment-cap change.
+
+Next, replay the eight synthetic paragraphs through the actual Sherpa
+segmenter on an isolated offline build. Compare words and stop latency
+before changing segmentation. Native Windows and X11 checks, hardware
+and installer verification remain open. No private speech or installed
+app changes were needed. No merge or deployment.
+
+## Release repairs, 2026-12-24 UTC
+
+`codex/flow-release-repairs` is based on main `0e6daa0`, which already
+includes the X11 preview. The branch fixes first launch, unfinished
+transcription, overlapping X11 shortcuts, queued recovery, offline
+model loading and recording privacy. [Release checks](wargames/release-repairs.md)
+cover the isolated results and remaining gates.
+
+Next, verify the packaged Windows and Ubuntu X11 builds with fresh offline
+profiles, real shortcuts, microphone and stop-to-insert timings. No package
+was built, installed or deployed during these checks.
+
+## Previous X11 preview checkpoint, 2026-09-17
 
 Work remains isolated on `codex/linux-x11-recovery` in
 `C:/Users/Kariim/Dev/flow-state-x11-recovery`; main is unchanged. The Ubuntu
