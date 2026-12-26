@@ -58,7 +58,7 @@ LANGUAGE = None         # only used with whisper: None = auto-detect, or e.g. "e
 INJECTION = "paste"     # "paste" (fast, recommended) or "type" (character by character)
 VERBATIM = False        # True = exact transcript, no cleanup at all
 PRE_ROLL = 0.5          # seconds of audio kept from BEFORE you press the key
-HOLD_THRESHOLD = 0.5    # held longer than this = walkie-talkie mode
+HOLD_THRESHOLD = flow_platform.HOLD_THRESHOLD
 AUTO_STOP = 1.5         # tap mode: seconds of silence that end the recording (0 = off)
 MAX_RECORD = 45         # hard cap in seconds for hold/tap mode (continuous has none)
 IDLE_FADE = 20          # seconds of idle before the pill rests
@@ -108,9 +108,8 @@ def _app_dirs():
     State has always behaved - settings, history and models sit beside the
     code and nothing moves.
 
-    Installed, they cannot be the same. The program is read-only under
-    Program Files, so settings, history, recordings and the downloaded speech
-    models belong to the user instead, under their own AppData."""
+    Installed, the bundled models stay with the program. Settings, history,
+    recordings and generated icons go in the user's writable data folder."""
     if sys.platform.startswith("linux") and (
         getattr(sys, "frozen", False) or os.environ.get("FLOW_STATE_INSTALLED") == "1"
     ):
@@ -204,7 +203,7 @@ BASE_DIR = BASE_DIR_          # the user's own files; see `_app_dirs`
 def _model_path(name):
     user = os.path.join(BASE_DIR, "models", name)
     bundled = os.path.join(APP_DIR, "models", name)
-    return user if os.path.exists(user) or not os.path.exists(bundled) else bundled
+    return bundled if os.path.exists(bundled) else user
 
 
 MOONSHINE_DIR = _model_path("sherpa-onnx-moonshine-base-en-int8")
@@ -377,7 +376,7 @@ def retry_queued_delivery(record: dict) -> bool:
             record.get("text", ""),
             original=record.get("text", ""),
             profile=record.get("profile", "default"),
-            source="delivery-retry",
+            source="recovery" if record.get("source") == "recovery" else "delivery-retry",
         )
     except (OSError, ValueError) as exc:
         print("History save failed after queued delivery: %s" % exc)
@@ -406,7 +405,9 @@ UNDO_LABEL = _label(UNDO_HOTKEY)
 REDO_LABEL = _label(REDO_HOTKEY)
 
 ui_events = queue.Queue()   # thread-safe channel to the overlay (main thread)
-preroll = deque(maxlen=max(1, int(PRE_ROLL * SAMPLE_RATE / BLOCK)))
+_pre_blocks = max(1, int(PRE_ROLL * SAMPLE_RATE / BLOCK))
+_hold_blocks = math.ceil(HOLD_THRESHOLD * SAMPLE_RATE / BLOCK) if PLATFORM.name == "linux-x11" else 0
+preroll = deque(maxlen=_pre_blocks + _hold_blocks)
 chunks = []
 recording = False
 continuous_mode = False
@@ -422,6 +423,9 @@ command_selection = ""
 key_is_down = False
 press_time = 0.0
 busy = threading.Lock()
+# Order accepted blocks with start, stop and pause. Never wait for a worker
+# or update the meter while holding this lock.
+capture_lock = threading.Lock()
 ACTIVE_ENGINE = None
 AUDIO_STREAM = None
 runtime_ready = False
@@ -430,6 +434,7 @@ sd = None
 _audio_load_error = None
 recovery_session = None
 recovery_failed = False
+pending_flush = None
 delivery_target = {}
 keyboard_generation = 0
 delivery_keyboard_generation = 0
@@ -476,7 +481,7 @@ def journal_partial(text: str) -> None:
 
 def journal_audio(audio: np.ndarray) -> str:
     global recovery_failed
-    if not recovery_session or not len(audio):
+    if not SAVE_AUDIO or not recovery_session or not len(audio):
         return ""
     try:
         path = RECOVERY.attach_audio(recovery_session, audio, SAMPLE_RATE)
@@ -551,10 +556,17 @@ class WhisperEngine:
     def __init__(self):
         from faster_whisper import WhisperModel
 
-        options = {}
-        if sys.platform.startswith("linux") and os.environ.get("FLOW_STATE_INSTALLED") == "1":
-            options["local_files_only"] = True
-        self.model = WhisperModel(WHISPER_SIZE, device="cpu", compute_type="int8", **options)
+        local = _model_path("faster-whisper-" + WHISPER_SIZE)
+        try:
+            self.model = WhisperModel(
+                local if os.path.isdir(local) else WHISPER_SIZE,
+                device="cpu", compute_type="int8", local_files_only=True,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise RuntimeError(
+                "Whisper could not load offline. Choose Moonshine in Dictation "
+                "and restart, or provide the local Whisper model."
+            ) from exc
 
     def transcribe(self, audio: np.ndarray) -> str:
         options = {
@@ -571,12 +583,11 @@ class WhisperEngine:
 
 def load_engine():
     if ENGINE == "moonshine":
-        if os.path.isdir(MOONSHINE_DIR):
-            return MoonshineEngine()
-        if sys.platform.startswith("linux") and os.environ.get("FLOW_STATE_INSTALLED") == "1":
-            raise RuntimeError("The bundled Moonshine model is missing. Reinstall the Linux package.")
-        print("Moonshine model folder missing (%s) - falling back to Whisper.\n"
-              "See README.md for the model download command." % MOONSHINE_DIR)
+        if not os.path.isdir(MOONSHINE_DIR):
+            raise RuntimeError("Moonshine is missing. Restore the offline model files.")
+        if not os.path.isfile(VAD_MODEL):
+            raise RuntimeError("Silero voice detection is missing. Restore the offline model files.")
+        return MoonshineEngine()
     return WhisperEngine()
 
 
@@ -999,6 +1010,8 @@ def _brand_icons_stale() -> bool:
 
 def ensure_assets() -> None:
     """Create startup assets only when the shipped files are missing."""
+    # Installed profiles start empty, even when speech models ship with the app.
+    os.makedirs(os.path.dirname(TRAY_ICON_FILE), exist_ok=True)
     make_cues()
     icons_present = all(os.path.exists(p) for p in (ICON_FILE, TRAY_ICON_FILE))
     if _brand_icons_stale():
@@ -1031,9 +1044,27 @@ def wait_for_modifiers_released() -> None:
         time.sleep(0.03)
 
 
-def send_keys(combo: str) -> None:
+def _same_window(target: dict, current: dict) -> bool:
+    # Retrying a queue entry can find a replacement window. Live dictation
+    # must stay in its original window even if a second title is identical.
+    return (not target.get("hwnd") or target["hwnd"] == current.get("hwnd")) and (
+        delivery_target_matches(target, current)
+    )
+
+
+def _check_live_target(target: dict | None) -> None:
+    if target is None:
+        return
+    if not _same_window(target, active_window_info()):
+        raise RuntimeError("Destination changed before insertion")
+    if pending_flush is not None:
+        raise RuntimeError("Continuous session timed out")
+
+
+def send_keys(combo: str, *, live_target=None) -> None:
     global synthetic_keyboard
     with synthetic_keyboard_lock:
+        _check_live_target(live_target)
         synthetic_keyboard = True
         try:
             PLATFORM.send_keys(combo)
@@ -1041,9 +1072,10 @@ def send_keys(combo: str) -> None:
             synthetic_keyboard = False
 
 
-def write_keys(text: str) -> None:
+def write_keys(text: str, *, live_target=None) -> None:
     global synthetic_keyboard
     with synthetic_keyboard_lock:
+        _check_live_target(live_target)
         synthetic_keyboard = True
         try:
             PLATFORM.write_keys(text, TYPE_DELAY)
@@ -1084,7 +1116,7 @@ def _restore_clipboard_after_delay(token: int, inserted_sequence: int | None,
                     else:
                         report_runtime_error("Clipboard restore", exc)
 
-def inject(text: str, trailing_space: bool = True) -> float:
+def inject(text: str, trailing_space: bool = True, *, live_target=None) -> float:
     global _clipboard_restore_original, _clipboard_restore_token
     global _clipboard_last_sequence
     observation_error = getattr(PLATFORM, "keyboard_error", lambda: None)()
@@ -1094,6 +1126,8 @@ def inject(text: str, trailing_space: bool = True) -> float:
     # Ctrl+V would turn into Ctrl+Win+V etc. and paste nowhere - wait for
     # their fingers to leave the keyboard first.
     wait_for_modifiers_released()
+    live = {"live_target": live_target} if live_target is not None else {}
+    _check_live_target(live_target)
 
     if PLATFORM.name == "linux-x11" and any(
         PLATFORM.is_pressed(key) for key in ("ctrl", "windows", "alt", "shift")
@@ -1101,14 +1135,14 @@ def inject(text: str, trailing_space: bool = True) -> float:
         raise RuntimeError("Release modifier keys before Linux text delivery")
 
     if INJECTION == "type":
-        write_keys(text + (" " if trailing_space else ""))
+        write_keys(text + (" " if trailing_space else ""), **live)
         return time.time()
     payload = text + (" " if trailing_space else "")
     initial_sequence = None
     if PLATFORM.name == "linux-x11":
         initial_sequence = clipboard_sequence()
         if initial_sequence is None:
-            write_keys(payload)
+            write_keys(payload, **live)
             return time.time()
     restore = None
     paste_error = None
@@ -1130,6 +1164,7 @@ def inject(text: str, trailing_space: bool = True) -> float:
             except Exception:
                 copy_failed = PLATFORM.name == "linux-x11"
         if not copy_failed:
+            _check_live_target(live_target)
             try:
                 pyperclip.copy(payload)
             except Exception:
@@ -1156,7 +1191,7 @@ def inject(text: str, trailing_space: bool = True) -> float:
         if not copy_failed:
             if paste_ready:
                 try:
-                    send_keys("ctrl+v")
+                    send_keys("ctrl+v", **live)
                 except Exception as exc:
                     paste_error = exc
             inserted_at = time.time()
@@ -1176,7 +1211,7 @@ def inject(text: str, trailing_space: bool = True) -> float:
         except RuntimeError:
             restore()
     if copy_failed or not paste_ready:
-        write_keys(payload)
+        write_keys(payload, **live)
         return time.time()
     if paste_error is not None:
         raise paste_error
@@ -1296,11 +1331,17 @@ def protect_delivery(
         ui_events.put(("notice", "Delivery failed; recovery copy kept"))
     if not persist_history:
         return {"protected": True} if queued else None
+    recovering = history.get("source") == "recovery"
+    if recovering:
+        # Statistics counts only actual recoveries, including a later queue retry.
+        history = dict(history, source="recovery-queued" if queued else "recovery-failed")
     try:
         record = log_history(text, **history)
     except (OSError, ValueError) as history_exc:
         print("History save failed after protected delivery: %s" % history_exc)
         return None
+    if queued and recovering:
+        return {"queued": True}
     return record if queued else None
 
 
@@ -1315,9 +1356,10 @@ def deliver_text(
 ) -> dict | None:
     """Insert completed text before slower, non-critical history persistence."""
     target_info = target or active_window_info()
+    live = history.get("source") == "continuous"
     if (
         target
-        and history.get("source") != "continuous"
+        and not live
         and keyboard_generation != delivery_keyboard_generation
     ):
         return protect_delivery(
@@ -1327,7 +1369,10 @@ def deliver_text(
             "Keyboard input detected after recording stopped",
             persist_history,
         )
-    if target and not delivery_target_matches(target, active_window_info()):
+    moved = target and not _same_window(target, active_window_info())
+    if live and pending_flush is not None:
+        return None
+    if moved:
         return protect_delivery(
             text,
             target_info,
@@ -1336,8 +1381,11 @@ def deliver_text(
             persist_history,
         )
     try:
-        inserted_at = inject(text, trailing_space=trailing_space)
+        guard = {"live_target": target} if target else {}
+        inserted_at = inject(text, trailing_space=trailing_space, **guard)
     except Exception as exc:
+        if live and pending_flush is not None:
+            return None  # Only the interrupted journal owns these words.
         return protect_delivery(
             text,
             target_info,
@@ -1423,19 +1471,27 @@ vad_enabled = False
 
 
 def audio_callback(indata, frames, time_info, status):
-    if continuous_mode and continuous_paused:
-        return
-    block = indata.copy()
-    preroll.append(block)
-    if recording:
-        _update_spectrum(block[:, 0])
+    with capture_lock:
+        if continuous_mode and continuous_paused:
+            return
+        block = indata.copy()
+        preroll.append(block)
+        if not recording:
+            return
+        auto_stop = False
         if vad_enabled:
             vad_queue.put(("audio", block))
-        if not continuous_mode:
+        if continuous_mode:
+            # Keep unpaused audio even if recognition is behind at Stop.
+            if SAVE_AUDIO:
+                continuous_audio.append(block)
+        else:
             chunks.append(block)
-            if len(chunks) == MAX_RECORD * 10:  # hard cap hit exactly once
-                print("  (auto-stop: %ds limit)" % MAX_RECORD)
-                threading.Thread(target=_finish, daemon=True).start()
+            auto_stop = len(chunks) == MAX_RECORD * 10
+    if auto_stop:
+        print("  (auto-stop: %ds limit)" % MAX_RECORD)
+        threading.Thread(target=_finish, daemon=True).start()
+    _update_spectrum(block[:, 0])
 
 
 def create_vad():
@@ -1480,9 +1536,12 @@ def vad_worker() -> None:
                 buf = np.zeros(0, dtype=np.float32)
                 had_speech = False
             elif kind == "flush":
+                # A callback contains 1,600 samples. Feed the remaining 0-448
+                # samples before Stop or Pause clears the detector's state.
+                if len(buf):
+                    vad.accept_waveform(np.pad(buf, (0, window - len(buf))))
                 vad.flush()
                 drain()
-                seg_queue.put(("end", msg[1]))
                 vad.reset()
                 buf = np.zeros(0, dtype=np.float32)
                 had_speech = False
@@ -1504,7 +1563,7 @@ def vad_worker() -> None:
         except Exception as exc:
             recovery_failed = True
             if kind == "flush":
-                msg[1].set()
+                msg[1].flush_failed = True
             try:
                 vad.reset()
             except Exception:
@@ -1512,6 +1571,10 @@ def vad_worker() -> None:
             buf = np.zeros(0, dtype=np.float32)
             had_speech = False
             report_runtime_error("Voice detection", exc)
+        finally:
+            # Even a failed flush must wait behind all preceding speech.
+            if kind == "flush":
+                seg_queue.put(("end", msg[1]))
 
 
 def transcriber_worker() -> None:
@@ -1532,15 +1595,19 @@ def transcriber_worker() -> None:
             if not text:
                 continue
             journal_partial(text)
+            if pending_flush is not None:
+                continue  # Late words belong only to the interrupted journal.
             print("  piece (%.1fs audio, %.1fs work): %s"
                   % (len(data) / SAMPLE_RATE, time.time() - t0, text))
             if continuous_mode:
                 profile = current_profile()
                 piece = finish_text(text, profile)
-                if piece:
+                if piece and pending_flush is None:
+                    target = active_window_info()
+                    if pending_flush is not None:
+                        continue
                     continuous_original_text.append(text)
                     continuous_final_text.append(piece)
-                    continuous_audio.append(np.asarray(data, dtype=np.float32).copy())
                     record = deliver_text(
                         piece,
                         original=text,
@@ -1550,7 +1617,7 @@ def transcriber_worker() -> None:
                         engine=getattr(ACTIVE_ENGINE, "name", ""),
                         profile=profile,
                         source="continuous",
-                        target=active_window_info(),
+                        target=target,
                         persist_history=False,
                         delivery_started=t0,
                     )
@@ -1624,21 +1691,63 @@ def available_microphones() -> list[tuple[int, str]]:
     return devices
 
 
+def _still_finishing() -> bool:
+    global pending_flush
+    if busy.locked() or (pending_flush is not None and not pending_flush.is_set()):
+        ui_events.put(("notice", "Finishing previous dictation"))
+        return True
+    if pending_flush is not None:
+        finish_recovery(success=False)
+        pending_flush = None
+    return False
+
+
+def _flush_transcription(recovery_audio=None) -> bool:
+    global pending_flush, recovery_failed
+    done = threading.Event()
+    done.flush_failed = False
+    vad_queue.put(("flush", done))
+    # Final recognition can run during the independent WAV write. Wait for
+    # both before delivery. Unexpected save errors must also isolate late words.
+    if recovery_audio is not None:
+        try:
+            journal_audio(recovery_audio)
+        except Exception:
+            pending_flush = done
+            recovery_failed = True
+            raise
+    drained = done.wait(timeout=120)
+    if drained and not done.flush_failed:
+        return True
+    # Starting another session before the queue reaches this end marker
+    # would redirect late words to a different recovery journal.
+    pending_flush = done
+    recovery_failed = True
+    if not drained:
+        ui_events.put(("notice", "Timed out. Check Recovery after processing or restart."))
+    return False
+
+
 def start_recording() -> None:
     global recording, chunks, delivery_target
-    if busy.locked():
-        ui_events.put(("notice", "Finishing previous dictation"))
+    if _still_finishing():
         return
     del partials[:]
     delivery_target = active_window_info()
     source = "command" if command_mode else "continuous" if continuous_mode else "dictation"
     begin_recovery(current_profile(), source)
-    if vad_enabled:
-        vad_queue.put(("reset",))
-        for b in preroll:  # give the VAD the moment just before the press
-            vad_queue.put(("audio", b))
-    chunks = list(preroll)
-    recording = True
+    # Preserve the usual lead-in even when X11 waited for a longer shortcut.
+    pressed = getattr(PLATFORM, "hotkey_pressed_at", None)
+    extra = math.ceil(max(0, time.time() - pressed) * SAMPLE_RATE / BLOCK) if pressed else 0
+    with capture_lock:
+        chunks = list(preroll)[-(_pre_blocks + extra):]
+        if vad_enabled:
+            vad_queue.put(("reset",))
+            for b in chunks:
+                vad_queue.put(("audio", b))
+        if continuous_mode and SAVE_AUDIO:
+            continuous_audio.extend(chunks)
+        recording = True
     ui_events.put("continuous" if continuous_mode else "recording")
     beep(start=True)
     print("Recording%s..." % (" (continuous)" if continuous_mode else ""))
@@ -1646,18 +1755,17 @@ def start_recording() -> None:
 
 def stop_and_transcribe() -> None:
     global recording, command_mode, command_selection, delivery_keyboard_generation
-    recording = False
-    delivery_keyboard_generation = keyboard_generation
+    with capture_lock:
+        recording = False
+        delivery_keyboard_generation = keyboard_generation
     ui_events.put("transcribing")
     beep(start=False)
     try:
         t0 = time.time()
-        audio = np.concatenate(chunks).flatten() if chunks else np.zeros(0, dtype=np.float32)
-        journal_audio(audio)
+        audio = np.concatenate(chunks).reshape(-1) if chunks else np.zeros(0, dtype=np.float32)
         if vad_enabled:
-            done = threading.Event()
-            vad_queue.put(("flush", done))
-            done.wait(timeout=120)
+            if not _flush_transcription(audio):
+                return
             raw = " ".join(partials).strip()
             if not raw and len(audio):  # VAD heard nothing; try the raw buffer
                 if len(audio) >= SAMPLE_RATE * 0.3:
@@ -1666,6 +1774,7 @@ def stop_and_transcribe() -> None:
                                       for p in split_audio(audio)))
                     )
         else:
+            journal_audio(audio)
             if not len(audio):
                 print("No audio captured.")
                 finish_recovery(success=True)
@@ -1730,6 +1839,10 @@ def stop_and_transcribe() -> None:
             delivery_started=t0,
         )
         finish_recovery(success=not recovery_failed and record is not None)
+    except Exception:
+        if pending_flush is None:
+            finish_recovery(success=False)
+        raise
     finally:
         command_mode = False
         command_selection = ""
@@ -1751,28 +1864,28 @@ def _end_continuous() -> None:
     with busy:
         if not continuous_mode:
             return
-        recording = False
+        with capture_lock:
+            recording = False
+            continuous_paused = False
         if continuous_resumed_at:
             continuous_active_elapsed += time.time() - continuous_resumed_at
             continuous_resumed_at = 0.0
-        continuous_paused = False
         ui_events.put("transcribing")
         beep(start=False)
-        if vad_enabled:
-            done = threading.Event()
-            vad_queue.put(("flush", done))
-            done.wait(timeout=120)
+        audio = (
+            np.concatenate(continuous_audio).reshape(-1)
+            if continuous_audio else np.zeros(0, dtype=np.float32)
+        )
+        # Keep Recovery closed until its audio write is finished, including
+        # when the worker has already reported a failed flush.
+        complete = not vad_enabled or _flush_transcription(audio)
+        if not vad_enabled and len(audio):
+            journal_audio(audio)
         continuous_mode = False
         text = " ".join(continuous_final_text).strip()
         original = " ".join(continuous_original_text).strip()
-        audio = (
-            np.concatenate(continuous_audio).flatten()
-            if continuous_audio else np.zeros(0, dtype=np.float32)
-        )
-        if len(audio):
-            journal_audio(audio)
         record = None
-        if text:
+        if complete and text:
             try:
                 record = log_history(
                     text,
@@ -1787,7 +1900,8 @@ def _end_continuous() -> None:
                 recovery_failed = True
                 print("Continuous history save failed: %s" % exc)
                 ui_events.put(("notice", "Session delivered; history save failed"))
-        finish_recovery(success=not recovery_failed and (record is not None or not text))
+        if complete:
+            finish_recovery(success=not recovery_failed and (record is not None or not text))
         continuous_final_text.clear()
         continuous_original_text.clear()
         continuous_audio.clear()
@@ -1803,15 +1917,17 @@ def end_continuous() -> None:
         _end_continuous()
     except Exception as exc:
         recovery_failed = True
-        recording = False
-        continuous_mode = False
-        continuous_paused = False
+        with capture_lock:
+            recording = False
+            continuous_mode = False
+            continuous_paused = False
         continuous_active_elapsed = 0.0
         continuous_resumed_at = 0.0
         continuous_final_text.clear()
         continuous_original_text.clear()
         continuous_audio.clear()
-        finish_recovery(success=False)
+        if pending_flush is None:
+            finish_recovery(success=False)
         report_runtime_error("Continuous dictation", exc)
         ui_events.put("idle")
 
@@ -1822,19 +1938,24 @@ def toggle_continuous() -> None:
     if continuous_mode:
         threading.Thread(target=end_continuous, daemon=True).start()
         return
+    if _still_finishing():
+        return
     if not vad_enabled:
         print("Continuous mode needs the VAD model (models/silero_vad.onnx).")
         return
-    continuous_mode = True
-    continuous_paused = False
-    continuous_final_text.clear()
-    continuous_original_text.clear()
-    continuous_audio.clear()
     continuous_profile = current_profile()
     continuous_active_elapsed = 0.0
     continuous_resumed_at = time.time()
-    if recording:
-        # already dictating via Ctrl+Win: lock the mic open instead
+    with capture_lock:
+        continuous_final_text.clear()
+        continuous_original_text.clear()
+        continuous_audio.clear()
+        continuous_mode = True
+        continuous_paused = False
+        already_recording = recording
+        if already_recording and SAVE_AUDIO:
+            continuous_audio.extend(chunks)
+    if already_recording:
         ui_events.put("continuous")
         print("Continuous mode on (mic locked open).")
     else:
@@ -1846,19 +1967,22 @@ def toggle_pause() -> None:
     if not continuous_mode:
         ui_events.put(("notice", "Pause is available in continuous mode"))
         return
-    continuous_paused = not continuous_paused
+    with capture_lock:
+        continuous_paused = not continuous_paused
+        if continuous_paused:
+            if continuous_resumed_at:
+                continuous_active_elapsed += time.time() - continuous_resumed_at
+                continuous_resumed_at = 0.0
+            if vad_enabled:
+                vad_queue.put(("flush", threading.Event()))
+        else:
+            continuous_resumed_at = time.time()
+            if vad_enabled:
+                vad_queue.put(("reset",))
     if continuous_paused:
-        if continuous_resumed_at:
-            continuous_active_elapsed += time.time() - continuous_resumed_at
-            continuous_resumed_at = 0.0
-        if vad_enabled:
-            vad_queue.put(("flush", threading.Event()))
         ui_events.put("paused")
         print("Continuous mode paused.")
     else:
-        continuous_resumed_at = time.time()
-        if vad_enabled:
-            vad_queue.put(("reset",))
         ui_events.put("continuous")
         print("Continuous mode resumed.")
 
@@ -1897,7 +2021,7 @@ def toggle_command_mode() -> None:
     if command_mode and recording:
         threading.Thread(target=_finish, daemon=True).start()
         return
-    if recording:
+    if recording or _still_finishing():
         return
     selected = capture_selected_text()
     command_selection = selected
@@ -1915,21 +2039,23 @@ def on_key_down() -> None:
     if key_is_down or continuous_mode:
         return  # auto-repeat, or continuous mode owns the mic
     key_is_down = True
-    press_time = time.time()
+    press_time = getattr(PLATFORM, "hotkey_pressed_at", None) or time.time()
     if not recording:
         start_recording()
     else:
         threading.Thread(target=_finish, daemon=True).start()
 
 
-def on_key_up() -> None:
+def on_key_up(released_at=None) -> None:
     global key_is_down
     if not key_is_down:
         return  # a lone modifier release (e.g. Ctrl+C while dictating)
     key_is_down = False
     if continuous_mode:
         return
-    if recording and time.time() - press_time >= HOLD_THRESHOLD:
+    if released_at is None:
+        released_at = time.time()
+    if recording and released_at - press_time >= HOLD_THRESHOLD:
         threading.Thread(target=_finish, daemon=True).start()
 
 
@@ -1941,7 +2067,7 @@ def register_hotkeys() -> None:
     else:
         PLATFORM.add_hotkey(HOTKEY, on_key_down)
         for p in dict.fromkeys(parts):
-            PLATFORM.on_release_key(p, lambda e: on_key_up())
+            PLATFORM.on_release_key(p, lambda e: on_key_up(getattr(e, "released_at", None)))
     PLATFORM.add_hotkey(CONTINUOUS_HOTKEY, toggle_continuous)
     PLATFORM.add_hotkey(PAUSE_HOTKEY, toggle_pause)
     PLATFORM.add_hotkey(COMMAND_HOTKEY, toggle_command_mode)
@@ -2565,7 +2691,7 @@ def initialize_runtime() -> None:
             removed = HISTORY.prune(int(HISTORY_DAYS))
             if removed:
                 print("History retention removed %d old dictation(s)." % removed)
-        print("Loading speech model (first run may download it)...")
+        print("Loading local speech model...")
         audio_loader = threading.Thread(target=load_audio_backend, daemon=True)
         audio_loader.start()
         ACTIVE_ENGINE = load_engine()

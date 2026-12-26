@@ -17,8 +17,9 @@ For a PC with no Python on it, there is an installer instead: a single
 `Flow State Setup.exe` you double-click. It installs for one user, so it never
 asks for administrator rights, it appears in Apps & features like any other
 program, and it leaves an existing Flow State Desktop shortcut alone if that
-shortcut runs a copy from somewhere else. Building it is two commands, in
-HANDOFF.md §9.
+shortcut runs a copy from somewhere else. The Windows build now includes
+Moonshine and Silero so first launch can stay offline. See HANDOFF.md §9
+for the required local files and build steps.
 
 ## Run It
 
@@ -57,6 +58,11 @@ leaves it intact for the Recovery Inbox.
 Open **Recovery** in the Hub to copy an interrupted transcript, retry delivery
 to the app behind the Hub, or permanently remove it. Retry keeps the recovery
 copy unless the delivered text is also saved successfully in History.
+If a retry is queued, use **Delivery queue** to finish it. The recovery
+copy stays available, so retrying both copies can insert the text twice.
+If transcription takes over two minutes after Stop, Flow keeps the session
+open for late words. Reopen Recovery once processing finishes. If the
+worker stays stuck, restart Flow to access the saved portion.
 When a stopped recording has recoverable audio, the same page offers **Retry
 transcription** and keeps the contained WAV until the new History item is safe.
 
@@ -130,10 +136,13 @@ lets you change:
 - `UNDO_HOTKEY` and `REDO_HOTKEY` - scoped controls for the latest untouched
   Flow State insertion in the same target window.
 - `ENGINE` - `"moonshine"` for fast English or `"whisper"` for broader
-  language support.
+  language support. Whisper requires a local model in `models/faster-whisper-base`
+  or an existing faster-whisper cache. It is an optional offline choice.
 - `INJECTION` - `"paste"` for speed or `"type"` for apps that block paste.
 - `POLISH`, `VERBATIM`, and `PROFILE` - cleanup and writing behavior.
 - `MICROPHONE`, `SOUND_CUES`, `SAVE_AUDIO`, `HISTORY_DAYS`, and `THEME`.
+  With `SAVE_AUDIO` off, new recordings leave no WAV in History or Recovery.
+  Recognized text is still saved. Existing files are unchanged.
 - `CORRECTION_MODE` - review every detected edit, wait until a pair repeats
   twice before showing it for review, or use only corrections saved manually
   from History. Automatic observations are never approved without you.
@@ -170,6 +179,10 @@ tests, 25 platform-layer tests and 5 focus tests. Run it in one process before a
 ```powershell
 .venv\Scripts\python.exe -m unittest -v
 ```
+
+The [offline speech and timing checks](wargames/release-repairs.md#speech-diagnosis-and-latency)
+use synthetic input and temporary profiles. They cover detection,
+recognition and Stop timing without a microphone or saved recordings.
 
 Run the repeatable local benchmark after changing startup, text cleanup,
 history, or the overlay:
@@ -251,6 +264,10 @@ Open **Flow State** from the applications menu or run `flow-state --hub`.
 Installation and removal preserve the user's dictionary, settings, history and
 recordings. The package bundles both speech models and performs no download when
 installed.
+
+On X11, complete a longer shortcut such as **Ctrl+Win+Alt** within half
+a second of pressing **Ctrl+Win**. A quick release counts as a tap.
+Holding for half a second starts dictation until release.
 
 Paste is the default Unicode delivery path. Clipboard restoration protects text
 only and skips restoration after a newer copy or an unknown change counter.

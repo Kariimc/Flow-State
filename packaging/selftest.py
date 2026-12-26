@@ -58,6 +58,13 @@ def main():
         except Exception as exc:                       # noqa: BLE001
             check("import %s" % name, False, "%s: %s" % (type(exc).__name__, exc))
 
+    for name, load in (("Moonshine", flow.MoonshineEngine), ("Silero", flow.create_vad)):
+        try:
+            load()
+            check(name + " loads offline", True)
+        except Exception as exc:
+            check(name + " loads offline", False, str(exc))
+
     check("pill renders at every size",
           _renders_at_every_size(flow, flow_pill))
 

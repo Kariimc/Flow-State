@@ -880,10 +880,19 @@ class Hub:
         badge.pack(side="right", padx=NAV_BADGE_GAP, pady=6,
                    before=self.nav_rows[key][2])
 
+    def _recovery_rows(self):
+        # Retrying or removing a still-open journal would lose its late words.
+        active = getattr(self.app, "recovery_session", None)
+        pending = getattr(self.app, "pending_flush", None)
+        if pending is not None and pending.is_set():
+            active = None
+        return [row for row in self.app.RECOVERY.orphans()
+                if not active or row.get("id") != active]
+
     def _update_recovery_badge(self, count=None):
         if count is None:
             try:
-                count = len(self.app.RECOVERY.orphans())
+                count = len(self._recovery_rows())
             except (OSError, ValueError):
                 count = 0
         self._show_badge(self.recovery_badge, "recovery", count)
@@ -1666,7 +1675,7 @@ class Hub:
     def _page_recovery(self):
         self._intro("Interrupted dictations stay here until you recover or remove them.")
         try:
-            self.recovery_records = self.app.RECOVERY.orphans()
+            self.recovery_records = self._recovery_rows()
         except (OSError, ValueError) as exc:
             self.recovery_records = []
             section = self._section("Recovery could not be opened")
@@ -1809,7 +1818,9 @@ class Hub:
                         original=record["text"], profile=record.get("profile", "default"),
                         source="recovery",
                     )
-                if result and self.app.RECOVERY.complete(record["id"]):
+                if result and result.get("queued"):
+                    message = "Text queued for delivery. Recovery copy kept."
+                elif result and self.app.RECOVERY.complete(record["id"]):
                     message = "Recovered audio saved to History" if has_audio else "Recovered text delivered"
                 elif result:
                     message = "Retry succeeded; recovery copy kept"

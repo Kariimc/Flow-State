@@ -1,6 +1,24 @@
 # Flow State — Engineering Handoff
 
-## Current recovery, 2026-09-17
+## Speech and release checks, 2026-12-26 UTC
+
+The isolated repair branch includes the interrupted work, six release
+fixes and follow-up checks for capture, window identity and recovery.
+The [report](wargames/release-repairs.md) records the baselines, 230
+passing isolated tests, the independent static PASS and reproduction
+steps. Final recognition now overlaps the recovery WAV write. Delivery
+waits for both. Next, verify the real segmenter with the same synthetic
+prompts in a disposable offline build. Keep native and package checks
+open until separately cleared.
+
+## Release repairs, 2026-12-24 UTC
+
+The isolated branch `codex/flow-release-repairs` starts at `0e6daa0`.
+See [the release checks](wargames/release-repairs.md) for startup, dictation,
+X11 shortcuts, recovery, offline models and recording privacy. The next
+release gate is an offline check of the actual packages and native input.
+
+## Previous recovery, 2026-09-17
 
 `codex/linux-x11-recovery` completes the tested Ubuntu 24.04 amd64 X11 preview.
 Read the current section of `PROGRESS.md` for the exact proof. The preview now
@@ -523,9 +541,11 @@ Committed:
   `%LOCALAPPDATA%\Programs\Flow State`, appears in Apps & features, and never
   overwrites a `Flow State.lnk` that points somewhere else — the copy Kariim
   runs from this project folder, with his history beside it, is exactly that.
-  `test_installer.py` proves that against a pretend home folder. The 275 MB of
-  speech models are deliberately not bundled; the app downloads them on first
-  run. `build/` is not committed.
+  `test_installer.py` proves that against a pretend home folder. Before
+  building, provide the Moonshine base directory, `silero_vad.onnx` and
+  `SILERO_LICENSE` under `models/`. The spec checks the eight required files,
+  including both licenses. The frozen check loads both models. Keep the
+  models and `build/` out of Git.
 - `run.bat` — launches it in the venv.
 - `run.vbs` — launches it without a console window.
 - `setup.ps1` — creates the venv and downloads models.

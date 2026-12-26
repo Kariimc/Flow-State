@@ -6,9 +6,8 @@ console, and `Flow State Check.exe`, a console program that proves the bundle
 imports and can write, without opening a window or taking the single-instance
 port. They are merged so the shared libraries are packaged once.
 
-The speech models are deliberately NOT bundled. They are 275 MB, they are the
-same for everyone, and the app already downloads them on first run into the
-user's own folder, which is where an installed copy must keep them anyway.
+Include the same offline Moonshine and Silero files as the Ubuntu package.
+Only the named model and license files may ship from the local models folder.
 """
 import os
 
@@ -19,6 +18,19 @@ SHIPPED = [
     (os.path.join(ROOT, "dictionary.txt"), "."),
     (os.path.join(ROOT, "vocabulary.txt"), "."),
 ]
+
+MOONSHINE = "sherpa-onnx-moonshine-base-en-int8"
+for folder, names in (
+    (MOONSHINE, ("preprocess.onnx", "encode.int8.onnx", "cached_decode.int8.onnx",
+                 "uncached_decode.int8.onnx", "tokens.txt", "LICENSE")),
+    ("", ("silero_vad.onnx", "SILERO_LICENSE")),
+):
+    for name in names:
+        destination = os.path.normpath(os.path.join("models", folder))
+        source = os.path.join(ROOT, destination, name)
+        if not os.path.isfile(source) or not os.path.getsize(source):
+            raise RuntimeError("Missing or empty offline model file: " + source)
+        SHIPPED.append((source, destination))
 
 HIDDEN = [
     "pystray._win32",          # picked at runtime, so the packager cannot see it

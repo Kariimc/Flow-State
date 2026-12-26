@@ -126,7 +126,7 @@ def install():
 
     _register(where, program)
     print("\nInstalled. %s is on your Desktop and in the Start menu." % NAME)
-    print("The speech models download by themselves the first time you run it.")
+    print("Moonshine and Silero are included for offline dictation.")
     return 0
 
 
